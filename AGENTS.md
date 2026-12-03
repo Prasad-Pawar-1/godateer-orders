@@ -1,0 +1,109 @@
+# Godateer Orders
+
+## Project Objective
+
+Build a production-style, mobile-first ordering and inventory
+management application for a mushroom farming business.
+
+The application should be maintainable, secure, testable and
+suitable for real customers.
+
+## Technology Stack
+
+- Frontend: Angular 21, TypeScript, RxJS, Signals
+- Node.js: 22.23.5
+- Backend: Java 21, Spring Boot 4.0.8
+- Spring Framework: Managed by Spring Boot
+- Build tool: Maven Wrapper
+- Database: PostgreSQL 17
+- API: REST with JSON
+- Version control: Git
+- Containerization: Docker when required
+
+## Repository Structure
+
+Use a monorepo with independently buildable applications.
+
+- frontend/ — Angular application
+- backend/ — Spring Boot application
+- docs/ — Requirements, architecture and design documentation
+
+## Architecture Principles
+
+- Use a modular monolithic backend.
+- Follow separation of concerns and SOLID principles.
+- Keep implementation simple and maintainable.
+- Prefer existing framework capabilities.
+- Discuss major architectural decisions before implementation.
+- Build features incrementally.
+
+## Frontend Standards
+
+- Prefer standalone Angular components.
+- Enable strict TypeScript checking.
+- Use Signals and RxJS where appropriate.
+- Use reusable components and services.
+- Provide loading, error and empty states.
+- Follow responsive design and accessibility practices.
+
+## Backend Standards
+
+- Use constructor-based dependency injection.
+- Separate controller, service and persistence responsibilities.
+- Use DTOs for API request and response contracts.
+- Apply input validation and consistent exception handling.
+- Define appropriate transaction boundaries.
+- Use database constraints and versioned schema migrations.
+
+## Security Standards
+
+- Keep passwords, credentials and secrets out of source control.
+- Validate and authorize requests on the backend.
+- Use least-privilege access.
+- Preserve existing security controls.
+- Avoid logging sensitive customer information.
+
+## Testing and Verification
+
+- Test critical business logic and failure scenarios.
+- Add appropriate unit and integration tests.
+- Verify builds and relevant tests after implementation.
+- Report actual verification results and unresolved issues.
+
+## Development Environment
+
+The local development environment uses Windows, PowerShell
+and VS Code.
+
+NVM 2 manages Node.js 22.23.5.
+
+If the Codex sandbox cannot resolve the active Node.js version,
+locate the installed runtime and temporarily prepend its
+directory to PATH for the current PowerShell process.
+
+Keep the sandbox enabled and preserve system configuration.
+
+## Development Workflow
+
+1. Understand requirements and acceptance criteria.
+2. Discuss implementation approaches and trade-offs.
+3. Allow the developer to propose a solution.
+4. Implement the agreed approach.
+5. Review correctness, maintainability and security.
+6. Run relevant builds and tests.
+7. Explain important design decisions and technical concepts.
+8. Update relevant documentation.
+
+## Learning Objectives
+
+The project owner is an Angular developer transitioning
+towards full stack engineering.
+
+When introducing a new engineering concept, explain its
+purpose, practical application and relevant trade-offs before
+using it.
+
+Encourage independent problem-solving and ensure the developer
+can explain significant implementation decisions in interviews.
+
+Keep changes focused on the requested task.

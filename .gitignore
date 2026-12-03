@@ -1,0 +1,44 @@
+# Angular dependencies, build output and development cache
+node_modules/
+/frontend/dist/
+/frontend/out-tsc/
+/frontend/.angular/cache/
+
+# Maven build output and compiled Java files
+/backend/**/target/
+*.class
+
+# Local environment files and credentials
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+!.env.*.example
+!.env.*.sample
+!.env.*.template
+*.local.env
+/backend/**/application-local.yml
+/backend/**/application-local.yaml
+/backend/**/application-local.properties
+/credentials.local.json
+/secrets.local.json
+
+# Local IDE settings
+.idea/
+.vscode/
+*.iml
+.classpath
+.project
+.settings/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Logs and test coverage reports
+*.log
+logs/
+coverage/
+.nyc_output/
