@@ -12,7 +12,7 @@ suitable for real customers.
 
 - Frontend: Angular 21, TypeScript, RxJS, Signals
 - Node.js: 22.23.5
-- Backend: Java 21, Spring Boot 4.0.8
+- Backend: Java 21, Spring Boot 4.0.10
 - Spring Framework: Managed by Spring Boot
 - Build tool: Maven Wrapper
 - Database: PostgreSQL 17

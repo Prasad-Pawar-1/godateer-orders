@@ -233,6 +233,20 @@
         </defs>
       </svg>
       <h1>Hello, {{ title() }}</h1>
+      <p role="status">
+        @let state = health();
+        @switch (state.kind) {
+          @case ('loading') {
+            Checking backend health…
+          }
+          @case ('success') {
+            Backend health: {{ state.status }}
+          }
+          @case ('error') {
+            Could not check backend health.
+          }
+        }
+      </p>
       <p>Congratulations! Your app is running. 🎉</p>
     </div>
     <div class="divider" role="separator" aria-label="Divider"></div>

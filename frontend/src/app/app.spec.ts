@@ -1,23 +1,48 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { App } from './app';
 
 describe('App', () => {
+  let http: HttpTestingController;
+
   beforeEach(async () => {
     await TestBed.configureTestingModule({
       imports: [App],
+      providers: [provideHttpClient(), provideHttpClientTesting()],
     }).compileComponents();
+    http = TestBed.inject(HttpTestingController);
   });
 
-  it('should create the app', () => {
+  afterEach(() => http.verify());
+
+  it('shows loading and then displays the backend status', () => {
     const fixture = TestBed.createComponent(App);
-    const app = fixture.componentInstance;
-    expect(app).toBeTruthy();
+    fixture.detectChanges();
+    const page = fixture.nativeElement as HTMLElement;
+    const status = page.querySelector('[role="status"]');
+
+    expect(page.querySelector('h1')?.textContent).toContain('Hello, frontend');
+    expect(status?.textContent).toContain('Checking backend health');
+
+    http.expectOne({ method: 'GET', url: '/actuator/health' }).flush({ status: 'UP' });
+    fixture.detectChanges();
+
+    expect(status?.textContent).toContain('Backend health: UP');
   });
 
-  it('should render title', async () => {
+  it('shows an error when the backend returns HTTP 503', () => {
     const fixture = TestBed.createComponent(App);
-    await fixture.whenStable();
-    const compiled = fixture.nativeElement as HTMLElement;
-    expect(compiled.querySelector('h1')?.textContent).toContain('Hello, frontend');
+    const page = fixture.nativeElement as HTMLElement;
+
+    http.expectOne({ method: 'GET', url: '/actuator/health' }).flush(
+      { status: 'DOWN' },
+      { status: 503, statusText: 'Service Unavailable' },
+    );
+    fixture.detectChanges();
+
+    expect(page.querySelector('[role="status"]')?.textContent).toContain(
+      'Could not check backend health.',
+    );
   });
 });
