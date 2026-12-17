@@ -1,0 +1,64 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
+import { Router, RouterLink } from '@angular/router';
+import { validEmail, validPassword } from './auth-validation';
+import { AuthService } from './auth.service';
+
+@Component({
+  selector: 'app-login',
+  imports: [ReactiveFormsModule, RouterLink],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  templateUrl: './login.html',
+  styleUrl: './auth-form.scss',
+})
+export class Login {
+  private readonly auth = inject(AuthService);
+  private readonly destroy = inject(DestroyRef);
+  private readonly router = inject(Router);
+  private readonly sessionRestoreFailure: unknown =
+    this.router.currentNavigation()?.extras.state?.['sessionRestoreFailure'];
+  protected readonly pending = signal(false);
+  protected readonly errorMessage = signal(this.sessionRestoreFailure === 'csrf'
+    ? 'Your session could not be restored because the security check failed. Try signing in.'
+    : this.sessionRestoreFailure === 'unavailable'
+      ? 'Your session could not be restored. Try signing in.'
+      : '');
+  protected readonly form = inject(NonNullableFormBuilder).group({
+    email: ['', ({ value }: { value: string }) => validEmail(value) ? null : { email: true }],
+    password: ['', ({ value }: { value: string }) =>
+      validPassword(value, 1) ? null : { password: true }],
+  });
+
+  protected submit(): void {
+    if (this.pending()) {
+      return;
+    }
+    if (this.form.invalid) {
+      this.form.markAllAsTouched();
+      this.errorMessage.set('Check your email and password.');
+      return;
+    }
+    this.errorMessage.set('');
+    this.pending.set(true);
+    this.auth.login(this.form.getRawValue()).pipe(takeUntilDestroyed(this.destroy)).subscribe({
+      next: () => {
+        this.form.controls.password.reset();
+        void this.router.navigateByUrl('/account');
+      },
+      error: (error: unknown) => {
+        this.pending.set(false);
+        if (error instanceof HttpErrorResponse && error.status === 401) {
+          this.errorMessage.set('Sign-in failed. Check your email and password.');
+        } else if (error instanceof HttpErrorResponse && error.status === 400) {
+          this.errorMessage.set('Check your email and password.');
+        } else if (error instanceof HttpErrorResponse && error.status === 403) {
+          this.errorMessage.set('The security check for sign-in failed. Try again.');
+        } else {
+          this.errorMessage.set('Sign-in is temporarily unavailable. Try again.');
+        }
+      },
+    });
+  }
+}
