@@ -1,0 +1,104 @@
+package com.godateer.godateer_orders.customer;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Base64;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.regex.Pattern;
+
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+class CustomerRefreshService {
+    private static final Pattern TOKEN_FORMAT = Pattern.compile("[A-Za-z0-9_-]{43}");
+    private final SecureRandom random = new SecureRandom();
+    private final CustomerRefreshRepository sessions;
+    private final CustomerAccountRepository accounts;
+    private final CustomerAccessTokens accessTokens;
+    private final Duration lifetime;
+
+    record SessionTokens(String accessToken, String refreshToken, Instant expiresAt) {
+        @Override
+        public String toString() {
+            return "SessionTokens[redacted]";
+        }
+    }
+
+    CustomerRefreshService(CustomerRefreshRepository sessions, CustomerAccountRepository accounts,
+            CustomerAccessTokens accessTokens, @Value("${app.auth.refresh.lifetime}") String lifetime) {
+        this.sessions = sessions;
+        this.accounts = accounts;
+        this.accessTokens = accessTokens;
+        this.lifetime = Duration.parse(lifetime);
+        if (this.lifetime.compareTo(Duration.ofSeconds(1)) < 0) {
+            throw new IllegalArgumentException("APP_AUTH_REFRESH_LIFETIME must be at least one second");
+        }
+    }
+
+    @Transactional
+    SessionTokens start(long accountId) {
+        var family = new CustomerRefreshRepository.Family(
+                UUID.randomUUID(), accountId, Instant.now().plus(lifetime), false);
+        sessions.insertFamily(family.id(), family.accountId(), family.expiresAt());
+        return issue(family);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    Optional<SessionTokens> rotate(String token) {
+        if (!validToken(token)) {
+            return Optional.empty();
+        }
+        byte[] hash = hash(token);
+        var found = sessions.lockFamily(hash);
+        if (found.isEmpty() || found.get().revoked()) {
+            return Optional.empty();
+        }
+        var family = found.get();
+        if (sessions.isRotated(hash)) {
+            sessions.revoke(family.id());
+            // Returning normally commits the revocation before the controller returns 401.
+            return Optional.empty();
+        }
+        if (!family.expiresAt().isAfter(Instant.now())
+                || accounts.findVerifiedCustomer(family.accountId()).isEmpty()) {
+            return Optional.empty();
+        }
+        sessions.markRotated(hash);
+        return Optional.of(issue(family));
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    void logout(String token) {
+        if (validToken(token)) {
+            sessions.lockFamily(hash(token)).ifPresent(family -> sessions.revoke(family.id()));
+        }
+    }
+
+    private SessionTokens issue(CustomerRefreshRepository.Family family) {
+        byte[] entropy = new byte[32];
+        random.nextBytes(entropy);
+        String token = Base64.getUrlEncoder().withoutPadding().encodeToString(entropy);
+        sessions.insertToken(family.id(), hash(token));
+        return new SessionTokens(accessTokens.issue(family.accountId()), token, family.expiresAt());
+    }
+
+    private static boolean validToken(String token) {
+        return token != null && TOKEN_FORMAT.matcher(token).matches();
+    }
+
+    private static byte[] hash(String token) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(token.getBytes(StandardCharsets.US_ASCII));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 is unavailable", impossible);
+        }
+    }
+}

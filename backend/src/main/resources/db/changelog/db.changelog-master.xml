@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+    xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    logicalFilePath="db/changelog/db.changelog-master.xml"
+    xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <changeSet id="validate-flyway-baseline" author="godateer" runAlways="true">
+        <sql>SET LOCAL search_path TO public, pg_catalog</sql>
+        <sqlFile path="db/changelog/validate-flyway-baseline.sql" splitStatements="false"/>
+    </changeSet>
+
+    <changeSet id="create-customer-accounts" author="godateer">
+        <preConditions onFail="MARK_RAN" onError="HALT">
+            <not><tableExists schemaName="public" tableName="flyway_schema_history"/></not>
+        </preConditions>
+        <sql>SET LOCAL search_path TO public, pg_catalog</sql>
+        <sqlFile path="db/migration/V1__create_customer_accounts.sql"/>
+    </changeSet>
+
+    <changeSet id="create-email-verification-tokens" author="godateer">
+        <preConditions onFail="MARK_RAN" onError="HALT">
+            <not><tableExists schemaName="public" tableName="flyway_schema_history"/></not>
+        </preConditions>
+        <sql>SET LOCAL search_path TO public, pg_catalog</sql>
+        <sqlFile path="db/migration/V2__create_email_verification_tokens.sql"/>
+    </changeSet>
+    <changeSet id="create-customer-refresh-sessions" author="godateer">
+        <sqlFile path="db/changelog/create-customer-refresh-sessions.sql"/>
+    </changeSet>
+</databaseChangeLog>
