@@ -54,6 +54,10 @@ ng e2e
 
 Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
 
+## Storefront photography
+
+`public/oyster-mushrooms.jpg` is a resized copy of Zinnmann’s grey oyster mushroom photograph. The storefront crops the displayed image and uses it to illustrate the mushroom variety. [Original photograph and attribution](https://commons.wikimedia.org/wiki/File:20210719_Pleurotus_ostreatus_001-016.jpg) · [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
+
 ## Additional Resources
 
 For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.

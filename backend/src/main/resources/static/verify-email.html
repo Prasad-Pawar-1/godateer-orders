@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>Verify your email | Godateer Orders</title>
+    <script src="verify-email.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Verify your email</h1>
+      <form id="verification-form" method="post" hidden>
+        <label for="password">Signup password</label>
+        <input id="password" type="password" autocomplete="current-password" required>
+        <button type="submit">Verify email</button>
+      </form>
+      <p id="status" role="status"></p>
+      <noscript>Enable JavaScript to use this confirmation page.</noscript>
+    </main>
+  </body>
+</html>

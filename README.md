@@ -41,6 +41,15 @@ Set-Location backend
 $databasePassword = Read-Host 'Local PostgreSQL password' -AsSecureString
 $env:DB_PASSWORD = [System.Net.NetworkCredential]::new('', $databasePassword).Password
 $env:SPRING_PROFILES_ACTIVE = 'dev'
+$signingKeyBytes = New-Object byte[] 32
+$random = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+try {
+    $random.GetBytes($signingKeyBytes)
+    $env:APP_AUTH_JWT_SIGNING_KEY = [Convert]::ToBase64String($signingKeyBytes)
+} finally {
+    $random.Dispose()
+    [Array]::Clear($signingKeyBytes, 0, $signingKeyBytes.Length)
+}
 .\mvnw.cmd spring-boot:run
 ```
 
@@ -66,5 +75,79 @@ Open `http://localhost:4200`. The Angular development server forwards `/actuator
 | `DB_PASSWORD` | Required | Required |
 | `DB_URL` | Set by the `dev` profile | Required PostgreSQL JDBC URL |
 | `DB_USERNAME` | Set by the `dev` profile | Required PostgreSQL role |
+| `APP_AUTH_JWT_SIGNING_KEY` | Required Base64-encoded random key of at least 32 bytes | Required, supplied by the deployment secret store |
+| `APP_AUTH_JWT_ISSUER` | Defaults to `godateer-orders` | Set to the issuer expected by this deployment |
+| `APP_AUTH_JWT_AUDIENCE` | Defaults to `godateer-orders-api` | Set to the audience expected by this deployment |
 
-Supply passwords through the process environment. To run the Spring Boot tests against local PostgreSQL, keep `SPRING_PROFILES_ACTIVE=dev` and `DB_PASSWORD` set and run `.\mvnw.cmd test` from `backend`.
+Supply passwords through the process environment. Liquibase manages the PostgreSQL schema at backend startup.
+
+The PowerShell example generates a new local key each time. Previously issued tokens become invalid when the key changes. Keep the key out of files committed to Git.
+
+Verified customers can send `email` and `password` to `POST /api/auth/login` and receive an `accessToken` valid for 15 minutes. Send it as `Authorization: Bearer <accessToken>` to `GET /api/auth/me` to read the customer's ID, name, and email.
+
+### Refresh sessions and CSRF
+
+1. Send `GET /api/auth/csrf` on the same origin as the app. Spring Security sets a JavaScript-readable `XSRF-TOKEN` cookie on `/`.
+2. For each `POST /api/auth/login`, `POST /api/auth/refresh`, and `POST /api/auth/logout`, include the cookie and send its exact value in the `X-XSRF-TOKEN` header. Same-origin Angular requests made with relative URLs use these default names. A test client can retain cookies in its cookie jar and copy the CSRF cookie value into the header. Missing or incorrect proof returns `403`.
+3. Login and refresh return the access JWT in `accessToken` and set an HttpOnly `godateer_refresh` cookie. Refresh accepts an empty body, replaces the cookie, and preserves the original session expiry. A replay revokes the session family and returns `401`.
+4. Logout accepts an empty body, revokes the family if present, and expires the refresh cookie. It returns `204` even when the cookie is absent or the family was already revoked. Previously issued access JWTs remain valid until their own expiration.
+
+Both cookies use `SameSite=Lax`. The refresh cookie is scoped to `/api/auth`. HTTPS is required for the cookies by default, including in `prod`. The `dev` profile disables the Secure flag for local HTTP. Set `APP_AUTH_REFRESH_LIFETIME` to an ISO-8601 duration to override the default `P7D` (seven days). Changes to this setting apply to new sessions.
+
+For local development, open Angular at `http://localhost:4200` while Spring Boot runs on port 8080. The Angular dev server forwards relative `/api/**` requests to Spring Boot.
+
+- **Sign in.** Open `/login` and enter your verified account credentials. Angular fetches `/api/auth/csrf` before the first auth POST and sends `X-XSRF-TOKEN` on login, refresh, and logout. On successful login, Angular keeps the access token in memory and opens `/account`.
+- **Reload.** When `/account` needs to restore a session, it waits for `/api/auth/refresh` to exchange the browser's HttpOnly refresh cookie for a new access token before loading the profile. Within a tab, concurrent protected requests share one refresh. A refresh `401` returns the user to `/login`.
+- **Sign out.** Select **Sign out** on `/account`. After the server confirms logout, Angular clears the in-memory session and opens `/login`. If logout fails, the account page shows an error and lets you retry.
+
+### Initialize a fresh database
+
+Create an empty PostgreSQL database with a `public` schema and give the configured database role permission to create tables there. Start the backend using the appropriate Spring profile. Liquibase applies the original account and verification schema and the refresh-session changeset through `backend/src/main/resources/db/changelog/db.changelog-master.xml`.
+
+### Upgrade a database managed by Flyway
+
+1. Back up the database and stop the old backend and any Flyway migration jobs. Keep the existing `public.flyway_schema_history` and the application tables.
+2. Start the new backend against that database using the existing profile settings. Liquibase verifies the successful V1 and V2 Flyway history and checks the tables, columns, identity sequence, and constraints before recording the schema changesets.
+3. Check startup and confirm the two adoption entries. The tables and their data remain in place.
+
+```sql
+SELECT id, exectype
+FROM public.databasechangelog
+WHERE id IN ('create-customer-accounts', 'create-email-verification-tokens')
+ORDER BY orderexecuted;
+```
+
+Both entries should be `MARK_RAN`. If validation reports `Liquibase baseline refused`, resolve the indicated discrepancy before restarting. For a database at V1 only, apply V2 using the previous Flyway-based release before attempting the transition again. The original V1 and V2 scripts remain in `backend/src/main/resources/db/migration`.
+
+### Registration email wiring
+
+`POST /api/auth/register` accepts `name`, `email`, and `password`. Valid new and duplicate registrations both return the same generic `202`. The link opens `/verify-email.html`, where the user can submit their signup password. The page posts the password and token to `POST /api/auth/verify-email`. Successful verification returns `204`. The token expires after 30 minutes.
+
+The backend schedules SMTP delivery after the database commit. Delivery failures leave the account unverified and are logged without the link or recipient. Delivery tasks run in memory and have no retry or resend.
+
+#### Local inbox with Mailpit
+
+Run Mailpit before starting the backend with the `dev` profile. With Docker, run this in a separate terminal.
+
+```powershell
+docker run --rm --name godateer-mailpit -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 axllent/mailpit
+```
+
+The backend sends mail to `localhost:1025` without SMTP credentials in the `dev` profile. Register a test account through the API, open the message at `http://localhost:8025`, and follow the link. Enter the signup password and select **Verify email** to complete verification. See the [Mailpit Docker documentation](https://mailpit.axllent.org/docs/install/docker/).
+
+#### Production SMTP
+
+Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, and `SMTP_FROM` in the deployment environment. The `prod` profile requires authenticated SMTP with STARTTLS and server hostname verification. Use your provider's STARTTLS submission port and an authorized sender address.
+
+Set `APP_AUTH_CONFIRMATION_PAGE` to the public HTTPS URL of the confirmation page for deployed environments. Serve the page and `/api/auth/verify-email` on the same origin. The default is `http://localhost:8080/verify-email.html`.
+
+### Run backend tests
+
+From `backend`, run `.\mvnw.cmd test` to run the registration unit tests. Provide two empty disposable databases to also test fresh setup and migration from Flyway:
+
+- `REGISTRATION_TEST_DB_URL` must use `jdbc:postgresql://127.0.0.1:<port>/godateer_registration_test_<32 lowercase hex characters>`.
+- `REGISTRATION_TEST_DB_USER` is the role authorized to migrate and write to that disposable database.
+- `REGISTRATION_TEST_DB_PASSWORD` supplies its password when the disposable server requires one.
+- `MIGRATION_TEST_DB_URL` must use `jdbc:postgresql://127.0.0.1:<port>/godateer_migration_test_<32 lowercase hex characters>`. It uses the same test credentials and is seeded with Flyway before Liquibase runs.
+
+Run the same Maven command with those variables set. The upgrade test checks refusal of partial and drifted schemas, verifies preservation of an account and token, and checks that a subsequent Liquibase run leaves the baseline in place. Discard both test databases after the run.

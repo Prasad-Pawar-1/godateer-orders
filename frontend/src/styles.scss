@@ -1,1 +1,23 @@
-/* You can add global styles to this file, and also import other style files */
+:root {
+  --cream: #f7f3e8;
+  --forest: #224638;
+  --forest-deep: #19382d;
+  --earth: #775136;
+  --line: #d7cbb8;
+  --gray-900: #21372d;
+  --gray-700: #4d5648;
+  --heading-font: Georgia, 'Times New Roman', serif;
+  color: var(--gray-900);
+  background: var(--cream);
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial,
+    sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol";
+}
+
+body {
+  margin: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--forest);
+  outline-offset: 4px;
+}
