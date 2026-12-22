@@ -97,12 +97,15 @@ Both cookies use `SameSite=Lax`. The refresh cookie is scoped to `/api/auth`. HT
 For local development, open Angular at `http://localhost:4200` while Spring Boot runs on port 8080. The Angular dev server forwards relative `/api/**` requests to Spring Boot.
 
 - **Sign in.** Open `/login` and enter your verified account credentials. Angular fetches `/api/auth/csrf` before the first auth POST and sends `X-XSRF-TOKEN` on login, refresh, and logout. On successful login, Angular keeps the access token in memory and opens `/account`.
+- **Resend verification.** Follow **Resend verification email** from sign-in or the signup confirmation. The page sends the signup email to `POST /api/auth/resend-verification`. Every syntactically valid request gets the same `202`. Wait five minutes from the last issued link before requesting another, then check Mailpit or your inbox. Previous links remain usable until they expire or any link successfully verifies the account. Verification still requires the original signup password.
 - **Reload.** When `/account` needs to restore a session, it waits for `/api/auth/refresh` to exchange the browser's HttpOnly refresh cookie for a new access token before loading the profile. Within a tab, concurrent protected requests share one refresh. A refresh `401` returns the user to `/login`.
 - **Sign out.** Select **Sign out** on `/account`. After the server confirms logout, Angular clears the in-memory session and opens `/login`. If logout fails, the account page shows an error and lets you retry.
 
+The resend cooldown is enforced in PostgreSQL across backend instances. Each process also limits resend admission to 60 per minute and eight outstanding jobs. For a multi-instance public deployment, apply ingress rate limiting to the resend endpoint.
+
 ### Initialize a fresh database
 
-Create an empty PostgreSQL database with a `public` schema and give the configured database role permission to create tables there. Start the backend using the appropriate Spring profile. Liquibase applies the original account and verification schema and the refresh-session changeset through `backend/src/main/resources/db/changelog/db.changelog-master.xml`.
+Create an empty PostgreSQL database with a `public` schema and give the configured database role permission to create tables there. Start the backend using the appropriate Spring profile. Liquibase applies the account, verification, refresh-session and verification-resend changesets through `backend/src/main/resources/db/changelog/db.changelog-master.xml`.
 
 ### Upgrade a database managed by Flyway
 
@@ -123,7 +126,7 @@ Both entries should be `MARK_RAN`. If validation reports `Liquibase baseline ref
 
 `POST /api/auth/register` accepts `name`, `email`, and `password`. Valid new and duplicate registrations both return the same generic `202`. The link opens `/verify-email.html`, where the user can submit their signup password. The page posts the password and token to `POST /api/auth/verify-email`. Successful verification returns `204`. The token expires after 30 minutes.
 
-The backend schedules SMTP delivery after the database commit. Delivery failures leave the account unverified and are logged without the link or recipient. Delivery tasks run in memory and have no retry or resend.
+The backend schedules SMTP delivery after the database commit. Delivery failures leave the account unverified and are logged without the link or recipient. Delivery tasks run in memory. If delivery fails, customers can request a resend after the cooldown.
 
 #### Local inbox with Mailpit
 

@@ -53,12 +53,14 @@ class CustomerSecurityConfiguration {
 
         return http
                 .csrf(csrf -> csrf.csrfTokenRepository(csrfCookies).csrfTokenRequestHandler(csrfHeader)
-                        .ignoringRequestMatchers("/api/auth/register", "/api/auth/verify-email"))
+                        .ignoringRequestMatchers("/api/auth/register", "/api/auth/verify-email",
+                                "/api/auth/resend-verification"))
                 .sessionManagement(sessions -> sessions.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/api/auth/register", "/api/auth/verify-email", "/api/auth/login",
                                 "/api/auth/csrf", "/api/auth/refresh", "/api/auth/logout",
+                                "/api/auth/resend-verification",
                                 "/verify-email.html", "/verify-email.js",
                                 "/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/me").authenticated()

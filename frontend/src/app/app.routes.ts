@@ -16,6 +16,11 @@ export const routes: Routes = [
     loadComponent: () => import('./auth/account').then((module) => module.Account),
   },
   {
+    path: 'resend-verification',
+    title: 'Resend Verification Email | Godateer Orders',
+    loadComponent: () => import('./auth/resend-verification').then((module) => module.ResendVerification),
+  },
+  {
     path: 'register',
     title: 'Create Account | Godateer Orders',
     loadComponent: () => import('./register/register').then((module) => module.Register),

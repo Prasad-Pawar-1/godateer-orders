@@ -57,10 +57,21 @@ class EmailVerificationService {
                 try {
                     deliveryExecutor.execute(() -> deliver(email, link));
                 } catch (RuntimeException failure) {
-                    LOGGER.warn("Verification email delivery could not be scheduled after registration committed");
+                    LOGGER.warn("Verification email delivery could not be scheduled after the transaction committed");
                 }
             }
         });
+    }
+
+    @Transactional
+    public void resend(String normalizedEmail) {
+        var recipient = tokens.lockUnverifiedRecipient(normalizedEmail);
+        if (recipient.isEmpty() || tokens.hasRecentLink(recipient.get().accountId())) {
+            return;
+        }
+        var account = recipient.get();
+        tokens.deleteExpiredLinks(account.accountId());
+        issue(account.accountId(), account.email());
     }
 
     @Transactional
@@ -70,9 +81,10 @@ class EmailVerificationService {
             return false;
         }
         byte[] tokenHash = hash(token);
-        return tokens.findPasswordHash(tokenHash)
-                .filter(passwordHash -> passwords.matches(password, passwordHash))
-                .isPresent() && tokens.consumeAndVerify(tokenHash);
+        return tokens.findCandidate(tokenHash)
+                .filter(candidate -> passwords.matches(password, candidate.passwordHash()))
+                .map(candidate -> tokens.consumeAndVerify(candidate.accountId(), tokenHash))
+                .orElse(false);
     }
 
     private void deliver(String email, URI link) {
@@ -85,7 +97,7 @@ class EmailVerificationService {
             mail.send(email, link);
         } catch (RuntimeException failure) {
             // Sender exceptions can contain the recipient or confirmation link.
-            LOGGER.warn("Verification email delivery failed after registration committed");
+            LOGGER.warn("Verification email delivery failed after the transaction committed");
         }
     }
 

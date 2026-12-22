@@ -28,4 +28,7 @@
     <changeSet id="create-customer-refresh-sessions" author="godateer">
         <sqlFile path="db/changelog/create-customer-refresh-sessions.sql"/>
     </changeSet>
+    <changeSet id="allow-verification-resends" author="godateer">
+        <sqlFile path="db/changelog/allow-verification-resends.sql"/>
+    </changeSet>
 </databaseChangeLog>

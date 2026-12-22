@@ -11,10 +11,11 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 import com.godateer.godateer_orders.customer.CustomerRegistrationService;
@@ -118,7 +119,7 @@ class GodateerOrdersApplicationTests {
 	}
 
 	static class CapturingSender implements VerificationEmailSender {
-		private final ConcurrentHashMap<String, CompletableFuture<URI>> links = new ConcurrentHashMap<>();
+		private final ConcurrentHashMap<String, BlockingQueue<URI>> links = new ConcurrentHashMap<>();
 		private final JdbcClient jdbc;
 
 		CapturingSender(JdbcClient jdbc) {
@@ -127,21 +128,25 @@ class GodateerOrdersApplicationTests {
 
 		@Override
 		public void send(String recipient, URI link) {
-			var result = links.computeIfAbsent(recipient, ignored -> new CompletableFuture<>());
+			byte[] hash;
 			try {
-				jdbc.sql("""
-						SELECT token.account_id FROM email_verification_tokens token
-						JOIN customer_accounts account ON account.id = token.account_id
-						WHERE account.email = :email
-						""").param("email", recipient).query(Long.class).single();
-				result.complete(link);
-			} catch (RuntimeException error) {
-				result.completeExceptionally(error);
+				hash = MessageDigest.getInstance("SHA-256")
+						.digest(link.getFragment().getBytes(StandardCharsets.US_ASCII));
+			} catch (java.security.NoSuchAlgorithmException impossible) {
+				throw new IllegalStateException(impossible);
 			}
+			jdbc.sql("""
+					SELECT token.account_id FROM email_verification_tokens token
+					JOIN customer_accounts account ON account.id = token.account_id
+					WHERE account.email = :email AND token.token_hash = :hash
+					""").param("email", recipient).param("hash", hash).query(Long.class).single();
+			links.computeIfAbsent(recipient, ignored -> new LinkedBlockingQueue<>()).add(link);
 		}
 
 		URI awaitLink(String email) throws Exception {
-			return links.computeIfAbsent(email, ignored -> new CompletableFuture<>()).get(10, TimeUnit.SECONDS);
+			URI link = links.computeIfAbsent(email, ignored -> new LinkedBlockingQueue<>()).poll(10, TimeUnit.SECONDS);
+			assertThat(link).as("a verification email for a committed token").isNotNull();
+			return link;
 		}
 
 		boolean hasLink(String email) {
@@ -541,6 +546,96 @@ class GodateerOrdersApplicationTests {
 					.containsExactlyInAnyOrder(204, 400);
 		}
 		assertThat(isVerified(email)).isTrue();
+	}
+
+	@Test
+	void resendUsesTheSameAcceptedResponseAndValidatesEmailSyntax() throws Exception {
+		String unverified = newEmail();
+		register(unverified);
+		sender.awaitLink(unverified);
+		String verified = newEmail();
+		verifiedAccount(verified);
+
+		String accepted = resend(unverified).andExpect(status().isAccepted())
+				.andExpect(header().string("Cache-Control", "no-store"))
+				.andReturn().getResponse().getContentAsString();
+		for (String address : List.of(verified, newEmail())) {
+			resend(address).andExpect(status().isAccepted()).andExpect(content().string(accepted));
+		}
+		assertThat(accepted).contains("If email verification can proceed")
+				.doesNotContain(unverified, verified);
+		resend("invalid").andExpect(status().isBadRequest());
+		resendRequest("{\"email\":1234}").andExpect(status().isBadRequest());
+		assertThat(verificationLinkCount(verified)).isZero();
+	}
+
+	@Test
+	void concurrentResendsKeepTheOriginalLinkUsableAndIssueOnlyOneNewLink() throws Exception {
+		String email = newEmail();
+		register(email);
+		URI original = sender.awaitLink(email);
+		// Move the original beyond the five-minute cooldown without expiring it.
+		setRemainingVerificationMinutes(email, 24);
+		try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+			var start = new CountDownLatch(1);
+			var first = executor.submit(() -> {
+				start.await();
+				return resend(email).andReturn().getResponse().getStatus();
+			});
+			var second = executor.submit(() -> {
+				start.await();
+				return resend(" " + email.toUpperCase(Locale.ROOT) + " ").andReturn().getResponse().getStatus();
+			});
+			start.countDown();
+			assertThat(first.get(10, TimeUnit.SECONDS)).isEqualTo(202);
+			assertThat(second.get(10, TimeUnit.SECONDS)).isEqualTo(202);
+		}
+		URI replacement = sender.awaitLink(email);
+		assertThat(replacement).isNotEqualTo(original);
+		assertThat(verificationLinkCount(email)).isEqualTo(2);
+		resend(email).andExpect(status().isAccepted());
+		assertThat(verify(original.getFragment(), PASSWORD)).isEqualTo(204);
+		assertThat(verify(replacement.getFragment(), PASSWORD)).isEqualTo(400);
+		assertThat(verificationLinkCount(email)).isZero();
+	}
+
+	@Test
+	void resendRecoversAnExpiredLinkWithoutChangingTheSignupPassword() throws Exception {
+		String email = newEmail();
+		register(email);
+		URI expired = sender.awaitLink(email);
+		setRemainingVerificationMinutes(email, -1);
+
+		resend(email).andExpect(status().isAccepted());
+		URI replacement = sender.awaitLink(email);
+		assertThat(verificationLinkCount(email)).isEqualTo(1);
+		assertThat(verify(expired.getFragment(), PASSWORD)).isEqualTo(400);
+		assertThat(verify(replacement.getFragment(), "different signup password")).isEqualTo(400);
+		assertThat(verify(replacement.getFragment(), PASSWORD)).isEqualTo(204);
+		assertThat(verify(replacement.getFragment(), PASSWORD)).isEqualTo(400);
+	}
+
+	private ResultActions resend(String email) throws Exception {
+		return resendRequest(new JsonMapper().writeValueAsString(java.util.Map.of("email", email)));
+	}
+
+	private ResultActions resendRequest(String body) throws Exception {
+		return mvc.perform(post("/api/auth/resend-verification").contentType(MediaType.APPLICATION_JSON).content(body));
+	}
+
+	private int verificationLinkCount(String email) {
+		return jdbc.sql("""
+				SELECT count(*) FROM email_verification_tokens token
+				JOIN customer_accounts account ON account.id = token.account_id
+				WHERE account.email = :email
+				""").param("email", email).query(Integer.class).single();
+	}
+
+	private void setRemainingVerificationMinutes(String email, int minutes) {
+		jdbc.sql("""
+				UPDATE email_verification_tokens SET expires_at = clock_timestamp() + make_interval(mins => :minutes)
+				WHERE account_id = (SELECT id FROM customer_accounts WHERE email = :email)
+				""").param("email", email).param("minutes", minutes).update();
 	}
 
 	private MvcResult register(String email) throws Exception {

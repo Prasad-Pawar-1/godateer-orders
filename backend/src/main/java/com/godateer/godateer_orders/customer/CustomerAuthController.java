@@ -30,6 +30,10 @@ class CustomerAuthController {
     private static final RegistrationResponse ACCEPTED =
             new RegistrationResponse("If registration can proceed, you will receive a verification email.");
 
+    private static final RegistrationResponse RESEND_ACCEPTED =
+            new RegistrationResponse("If email verification can proceed, you will receive a verification email.");
+
+    private final VerificationResendRequests resendRequests;
     private final CustomerRegistrationService registration;
     private final EmailVerificationService verification;
     private final CustomerLoginService login;
@@ -37,9 +41,10 @@ class CustomerAuthController {
     private final boolean secureCookies;
 
     CustomerAuthController(CustomerRegistrationService registration, EmailVerificationService verification,
-            CustomerLoginService login, CustomerRefreshService sessions,
+            CustomerLoginService login, CustomerRefreshService sessions, VerificationResendRequests resendRequests,
             @Value("${app.auth.cookies.secure}") boolean secureCookies) {
         this.registration = registration;
+        this.resendRequests = resendRequests;
         this.verification = verification;
         this.login = login;
         this.sessions = sessions;
@@ -104,6 +109,13 @@ class CustomerAuthController {
         };
     }
 
+    @PostMapping("/resend-verification")
+    ResponseEntity<?> resendVerification(@RequestBody ResendRequest request) {
+        return resendRequests.accept(textValue(request.email()))
+                ? ResponseEntity.accepted().cacheControl(CacheControl.noStore()).body(RESEND_ACCEPTED)
+                : badRequest("Enter a valid email address.");
+    }
+
     @PostMapping("/verify-email")
     ResponseEntity<?> verify(@RequestBody VerificationRequest request) {
         return verification.verify(request.token(), request.password())
@@ -154,6 +166,13 @@ class CustomerAuthController {
         @Override
         public String toString() {
             return "VerificationRequest[redacted]";
+        }
+    }
+
+    private record ResendRequest(JsonNode email) {
+        @Override
+        public String toString() {
+            return "ResendRequest[redacted]";
         }
     }
 

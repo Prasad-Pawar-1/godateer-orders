@@ -43,6 +43,7 @@
     }
   </div>
   @if (submission.kind === 'accepted') {
+    <p><a routerLink="/resend-verification">Resend verification email</a></p>
     <p>Already have an account? <a routerLink="/login">Sign in</a>.</p>
   }
   <div role="alert">
