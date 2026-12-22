@@ -2,6 +2,8 @@ package com.godateer.godateer_orders;
 
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Duration;
@@ -94,6 +96,58 @@ class GodateerOrdersApplicationTests {
 	private boolean secureCookies;
 
 	private MockMvc mvc;
+
+	@Test
+	@org.springframework.transaction.annotation.Transactional
+	void catalogueIsPublicAndListsOnlyActiveProductsInIdentityOrder() throws Exception {
+		mvc.perform(get("/api/products")).andExpect(status().isOk()).andExpect(content().json("[]"));
+		jdbc.sql("""
+				INSERT INTO public.products (sku, slug, name, description, pack_weight_grams, price_paise, active)
+				VALUES ('FIRST-200', 'first-pack', 'First pack', 'First description', 200, 7500, TRUE),
+				       ('HIDDEN-100', 'hidden-pack', 'Hidden pack', 'Hidden description', 100, 10, FALSE),
+				       ('SECOND-400', 'second-pack', 'Second pack', 'Second description', 400, 0, TRUE)
+				""").update();
+
+		mvc.perform(get("/api/products"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(2))
+				.andExpect(jsonPath("$[0].id").isNumber())
+				.andExpect(jsonPath("$[0].sku").value("FIRST-200"))
+				.andExpect(jsonPath("$[0].slug").value("first-pack"))
+				.andExpect(jsonPath("$[0].name").value("First pack"))
+				.andExpect(jsonPath("$[0].description").value("First description"))
+				.andExpect(jsonPath("$[0].packWeightGrams").value(200))
+				.andExpect(jsonPath("$[0].pricePaise").value(7500))
+				.andExpect(jsonPath("$[1].slug").value("second-pack"))
+				.andExpect(jsonPath("$[1].pricePaise").value(0));
+	}
+
+	@Test
+	@org.springframework.transaction.annotation.Transactional
+	void localCatalogueFixtureUpdatesAnExistingPackWithoutCreatingDuplicates() throws Exception {
+		long originalId = jdbc.sql("""
+				INSERT INTO public.products (sku, slug, name, description, pack_weight_grams, price_paise, active)
+				VALUES ('GOD-OYS-FRESH-200', 'oyster-mushrooms-200g', 'Old fixture', 'Old description', 200, 7500, TRUE)
+				RETURNING id
+				""").query(Long.class).single();
+		String fixture = Files.readString(Path.of("fixtures", "local-catalogue.sql"));
+		jdbc.sql(fixture).update();
+		jdbc.sql(fixture).update();
+
+		mvc.perform(get("/api/products"))
+				.andExpect(status().isOk())
+				.andExpect(jsonPath("$.length()").value(3))
+				.andExpect(jsonPath("$[0].id").value(originalId))
+				.andExpect(jsonPath("$[0].sku").value("GOD-OYS-FRESH-200"))
+				.andExpect(jsonPath("$[0].packWeightGrams").value(200))
+				.andExpect(jsonPath("$[0].pricePaise").value(5900))
+				.andExpect(jsonPath("$[1].sku").value("GOD-OYS-DRIED-050"))
+				.andExpect(jsonPath("$[1].packWeightGrams").value(50))
+				.andExpect(jsonPath("$[1].pricePaise").value(13900))
+				.andExpect(jsonPath("$[2].sku").value("GOD-OYS-POWDER-050"))
+				.andExpect(jsonPath("$[2].packWeightGrams").value(50))
+				.andExpect(jsonPath("$[2].pricePaise").value(14900));
+	}
 
 	@BeforeEach
 	void setUp(WebApplicationContext context) {

@@ -56,7 +56,9 @@ Angular CLI does not come with an end-to-end testing framework by default. You c
 
 ## Storefront photography
 
-`public/oyster-mushrooms.jpg` is a resized copy of Zinnmann’s grey oyster mushroom photograph. The storefront crops the displayed image and uses it to illustrate the mushroom variety. [Original photograph and attribution](https://commons.wikimedia.org/wiki/File:20210719_Pleurotus_ostreatus_001-016.jpg) · [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
+The three product cards use separate crops from the supplied `GODATEER Oyster Mushroom Trio.png` sheet. The crops are stored under `public/catalogue/` and selected by product SKU.
+
+`public/oyster-mushrooms.jpg`, the previous storefront image, is a resized copy of Zinnmann’s grey oyster mushroom photograph. [Original photograph and attribution](https://commons.wikimedia.org/wiki/File:20210719_Pleurotus_ostreatus_001-016.jpg) · [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
 
 ## Additional Resources
 

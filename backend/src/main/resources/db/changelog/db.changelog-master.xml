@@ -31,4 +31,10 @@
     <changeSet id="allow-verification-resends" author="godateer">
         <sqlFile path="db/changelog/allow-verification-resends.sql"/>
     </changeSet>
+    <changeSet id="create-products" author="godateer">
+        <sqlFile path="db/changelog/create-products.sql"/>
+    </changeSet>
+    <changeSet id="add-product-sku" author="godateer">
+        <sqlFile path="db/changelog/add-product-sku.sql"/>
+    </changeSet>
 </databaseChangeLog>

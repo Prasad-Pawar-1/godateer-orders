@@ -2,6 +2,11 @@ package com.godateer.godateer_orders;
 
 import java.util.List;
 
+import liquibase.Contexts;
+import liquibase.LabelExpression;
+import liquibase.Liquibase;
+import liquibase.database.DatabaseFactory;
+import liquibase.database.jvm.JdbcConnection;
 import liquibase.exception.LiquibaseException;
 import liquibase.integration.spring.SpringLiquibase;
 import org.flywaydb.core.Flyway;
@@ -56,8 +61,38 @@ class LiquibaseBaselineTests {
                 UNIQUE (normalized_email)
                 """).update();
 
+        String changelog = "db/changelog/db.changelog-master.xml";
+        try (var connection = dataSource.getConnection();
+                var resources = new liquibase.resource.ClassLoaderResourceAccessor()) {
+            var database = DatabaseFactory.getInstance()
+                    .findCorrectDatabaseImplementation(new JdbcConnection(connection));
+            database.setDefaultSchemaName("public");
+            try (var liquibase = new Liquibase(changelog, resources, database)) {
+                // Apply the catalogue table and stop just before the SKU migration.
+                liquibase.update(6, new Contexts(), new LabelExpression());
+            }
+        }
+        long productId = jdbc.sql("""
+                INSERT INTO public.products (slug, name, description, pack_weight_grams, price_paise, active)
+                VALUES ('oyster-mushrooms-200g', 'Existing pack', 'Existing description', 200, 7300, TRUE)
+                RETURNING id
+                """).query(Long.class).single();
+        jdbc.sql("""
+                INSERT INTO public.products (slug, name, description, pack_weight_grams, price_paise)
+                VALUES ('sample-pack', 'Sample pack', 'Sample description', 50, 500)
+                """).update();
+
         update();
         assertThat(schemaChanges()).containsExactly("MARK_RAN", "MARK_RAN");
+        assertThat(jdbc.sql("""
+                SELECT id, sku, name, pack_weight_grams, price_paise, active
+                FROM public.products WHERE slug = 'oyster-mushrooms-200g'
+                """).query().singleRow())
+                .containsEntry("id", productId).containsEntry("sku", "GOD-OYS-FRESH-200")
+                .containsEntry("name", "Existing pack").containsEntry("pack_weight_grams", 200)
+                .containsEntry("price_paise", 7300).containsEntry("active", true);
+        assertThat(jdbc.sql("SELECT sku FROM public.products WHERE slug = 'sample-pack'")
+                .query(String.class).single()).isEqualTo("legacy-sample-pack");
         assertThat(before.query().singleRow()).usingRecursiveComparison().isEqualTo(legacyRow);
         assertThat(jdbc.sql("SELECT count(*) FROM public.flyway_schema_history").query(Long.class).single())
                 .isEqualTo(2);

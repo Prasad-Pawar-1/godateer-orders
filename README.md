@@ -144,6 +144,22 @@ Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, and `SMTP_FROM` 
 
 Set `APP_AUTH_CONFIRMATION_PAGE` to the public HTTPS URL of the confirmation page for deployed environments. Serve the page and `/api/auth/verify-email` on the same origin. The default is `http://localhost:8080/verify-email.html`.
 
+### Load the local catalogue fixture
+
+The catalogue is empty on a fresh database. After starting the backend once to apply Liquibase, run this from the repository root against your local development database. PostgreSQL prompts for the role password.
+
+```powershell
+& 'C:\Program Files\PostgreSQL\17\bin\psql.exe' -h localhost -p 5432 -U godateer_app -d godateer_orders -W -v ON_ERROR_STOP=1 -f backend/fixtures/local-catalogue.sql
+```
+
+The fixture adds or updates these **local trial prices**. Rerunning it updates rows by slug and preserves their IDs. Reload the storefront or call `GET /api/products` to see the products. Production migrations create the catalogue schema without seed data.
+
+| SKU | Product | Pack weight | Trial price |
+| --- | --- | --- | --- |
+| `GOD-OYS-FRESH-200` | Fresh Oyster Mushrooms | 200 g | ₹59 |
+| `GOD-OYS-DRIED-050` | Dried Oyster Mushrooms | 50 g | ₹139 |
+| `GOD-OYS-POWDER-050` | Oyster Mushroom Powder | 50 g | ₹149 |
+
 ### Run backend tests
 
 From `backend`, run `.\mvnw.cmd test` to run the registration unit tests. Provide two empty disposable databases to also test fresh setup and migration from Flyway:
