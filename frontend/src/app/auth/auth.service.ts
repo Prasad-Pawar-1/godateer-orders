@@ -1,10 +1,12 @@
+import { DOCUMENT } from '@angular/common';
 import { HttpClient, HttpErrorResponse, HttpXsrfTokenExtractor } from '@angular/common/http';
 import { inject, Injectable, signal } from '@angular/core';
-import { catchError, defer, finalize, map, Observable, of, shareReplay, switchMap, tap, throwError } from 'rxjs';
+import { catchError, defer, finalize, firstValueFrom, from, map, Observable, of, shareReplay, switchMap, tap, throwError } from 'rxjs';
 
 const LOGIN_URL = '/api/auth/login';
 const CSRF_URL = '/api/auth/csrf';
 const REFRESH_URL = '/api/auth/refresh';
+const SESSION_COOKIE_LOCK = 'godateer-orders:session-cookie';
 const LOGOUT_URL = '/api/auth/logout';
 export const CUSTOMER_PROFILE_URL = '/api/auth/me';
 
@@ -26,31 +28,36 @@ export interface CustomerProfile {
 @Injectable({ providedIn: 'root' })
 export class AuthService {
   private readonly http = inject(HttpClient);
+  private readonly document = inject(DOCUMENT);
   private readonly xsrf = inject(HttpXsrfTokenExtractor);
   private readonly token = signal<string | null>(null);
   private csrfReady = false;
   private csrfRequest?: Observable<void>;
   private refreshRequest?: Observable<string>;
-  private logoutPending = false;
+  private logoutRequest?: Observable<void>;
   readonly accessToken = this.token.asReadonly();
 
   login(credentials: LoginCredentials): Observable<void> {
-    return defer(() => this.logoutPending
+    return defer(() => this.logoutRequest
       ? throwError(() => new Error('Sign-out is in progress'))
       : this.afterRefresh().pipe(
-        switchMap(() => this.authPost<AccessTokenResponse>(LOGIN_URL, credentials)),
+        switchMap(() => this.withSessionCookieLock(
+          () => this.authPost<AccessTokenResponse>(LOGIN_URL, credentials),
+        )),
         map(({ accessToken }) => this.token.set(accessToken)),
       ));
   }
 
   refresh(): Observable<string> {
     return defer(() => {
-      if (this.logoutPending) {
+      if (this.logoutRequest) {
         return throwError(() => new Error('Sign-out is in progress'));
       }
       if (!this.refreshRequest) {
         const previousToken = this.token();
-        this.refreshRequest = this.authPost<AccessTokenResponse>(REFRESH_URL, null).pipe(
+        this.refreshRequest = this.withSessionCookieLock(
+          () => this.authPost<AccessTokenResponse>(REFRESH_URL, null),
+        ).pipe(
           map(({ accessToken }) => accessToken),
           tap({
             next: (token) => this.token.set(token),
@@ -70,13 +77,26 @@ export class AuthService {
 
   logout(): Observable<void> {
     return defer(() => {
-      this.logoutPending = true;
-      // Send logout after the browser has received any pending replacement cookie.
-      return this.afterRefresh().pipe(
-        switchMap(() => this.authPost<void>(LOGOUT_URL, null)),
+      // Keep logout running if its initiating view is destroyed during navigation.
+      this.logoutRequest ??= this.afterRefresh().pipe(
+        switchMap(() => this.withSessionCookieLock(() => this.authPost<void>(LOGOUT_URL, null))),
         tap(() => this.token.set(null)),
-        finalize(() => { this.logoutPending = false; }),
+        finalize(() => { this.logoutRequest = undefined; }),
+        shareReplay({ bufferSize: 1, refCount: false }),
       );
+      return this.logoutRequest;
+    });
+  }
+
+  private withSessionCookieLock<T>(operation: () => Observable<T>): Observable<T> {
+    return defer(() => {
+      const locks = this.document.defaultView?.navigator.locks;
+      if (!locks || typeof locks.request !== 'function') {
+        return operation();
+      }
+      // Start the request only after the previous tab's response has updated the cookie.
+      // Let a failed acquisition surface as retryable instead of sending an unlocked request.
+      return from(Promise.resolve(locks.request(SESSION_COOKIE_LOCK, () => firstValueFrom(operation()))));
     });
   }
 

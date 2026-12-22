@@ -3,6 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { Router, provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
+import { firstValueFrom } from 'rxjs';
 import { routes } from '../app.routes';
 import { authInterceptor } from './auth.interceptor';
 import { AuthService } from './auth.service';
@@ -221,6 +222,70 @@ describe('Customer sign-in', () => {
 
     expect(auth.accessToken()).toBeNull();
     expect(router.url).toBe('/login');
+  });
+
+  it('waits for the origin lock before refreshing and retains single-tab sharing', async () => {
+    let releaseOtherTab!: () => void;
+    const otherTab = new Promise<void>((resolve) => { releaseOtherTab = resolve; });
+    const request = vi.fn((_name: string, callback: () => Promise<string>) => otherTab.then(callback));
+    await withLocks(request, async () => {
+      const first = firstValueFrom(auth.refresh());
+      const second = firstValueFrom(auth.refresh());
+      expect(request).toHaveBeenCalledExactlyOnceWith('godateer-orders:session-cookie', expect.any(Function));
+      http.expectNone('/api/auth/csrf');
+      http.expectNone('/api/auth/refresh');
+
+      releaseOtherTab();
+      await vi.waitFor(() => finishCsrf());
+      const refresh = http.expectOne('/api/auth/refresh');
+      expect(refresh.request.headers.get('X-XSRF-TOKEN')).toBe('csrf-proof');
+      refresh.flush({ accessToken: 'replacement' });
+      await expect(Promise.all([first, second])).resolves.toEqual(['replacement', 'replacement']);
+      expect(auth.accessToken()).toBe('replacement');
+    });
+  });
+
+  it('does not send an unlocked refresh if the browser rejects lock acquisition', async () => {
+    const failure = new DOMException('Lock unavailable', 'SecurityError');
+    await withLocks(vi.fn().mockRejectedValueOnce(failure), async () => {
+      await expect(firstValueFrom(auth.refresh())).rejects.toBe(failure);
+      http.expectNone('/api/auth/refresh');
+      expect(auth.accessToken()).toBeNull();
+    });
+  });
+
+  async function withLocks(request: unknown, test: () => Promise<void>): Promise<void> {
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'locks');
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+    try {
+      await test();
+    } finally {
+      if (previous) {
+        Object.defineProperty(navigator, 'locks', previous);
+      } else {
+        Reflect.deleteProperty(navigator, 'locks');
+      }
+    }
+  }
+
+  it('finishes delayed logout after the account page is destroyed and shares duplicate calls', async () => {
+    await signIn();
+    http.expectOne('/api/auth/me').flush({ id: 1, name: 'Customer', email: credentials.email });
+    harness.detectChanges();
+    harness.routeNativeElement!.querySelector<HTMLButtonElement>('button')!.click();
+    const request = http.expectOne('/api/auth/logout');
+    const duplicate = firstValueFrom(auth.logout());
+    http.expectNone('/api/auth/logout');
+
+    await harness.navigateByUrl('/');
+    http.expectOne('/actuator/health').flush({ status: 'UP' });
+    expect(request.cancelled).toBe(false);
+    expect(auth.accessToken()).toBe('test-token');
+    request.flush(null, { status: 204, statusText: 'No Content' });
+
+    await duplicate;
+    expect(auth.accessToken()).toBeNull();
+    expect(router.url).toBe('/');
   });
 
   it('keeps the session on logout failure and clears it only on success', async () => {
