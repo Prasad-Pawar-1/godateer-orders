@@ -1,0 +1,38 @@
+<main>
+  <a routerLink="/">Back to home</a>
+  <h1>Sign in</h1>
+  <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
+    <fieldset [disabled]="pending()">
+      <label for="email">Email</label>
+      <input id="email" type="text" inputmode="email" autocomplete="username" formControlName="email"
+        autocapitalize="none" spellcheck="false" required
+        [attr.aria-invalid]="form.controls.email.touched && form.controls.email.invalid"
+        [attr.aria-describedby]="form.controls.email.touched && form.controls.email.invalid ? 'email-error' : null">
+      @if (form.controls.email.touched && form.controls.email.invalid) {
+        <p id="email-error" class="error">Enter a valid email address.</p>
+      }
+
+      <label for="password">Password</label>
+      <input id="password" type="password" autocomplete="current-password" formControlName="password" required
+        [attr.aria-invalid]="form.controls.password.touched && form.controls.password.invalid"
+        [attr.aria-describedby]="form.controls.password.touched && form.controls.password.invalid ? 'password-error' : null">
+      @if (form.controls.password.touched && form.controls.password.invalid) {
+        <p id="password-error" class="error">Enter your password using up to 128 characters.</p>
+      }
+
+      <button type="submit">Sign in</button>
+    </fieldset>
+  </form>
+  <div role="status">
+    @if (pending()) {
+      <p>Signing in…</p>
+    }
+  </div>
+  <div role="alert">
+    @if (errorMessage(); as error) {
+      <p class="error">{{ error }}</p>
+    }
+  </div>
+  <p><a routerLink="/resend-verification">Resend verification email</a></p>
+  <p><a routerLink="/register">Create a customer account</a></p>
+</main>

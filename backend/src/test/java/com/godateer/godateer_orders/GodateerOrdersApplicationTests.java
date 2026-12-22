@@ -1,13 +1,668 @@
 package com.godateer.godateer_orders;
 
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.util.Base64;
+import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+import com.godateer.godateer_orders.customer.CustomerRegistrationService;
+import com.godateer.godateer_orders.customer.VerificationEmailSender;
+import jakarta.servlet.Filter;
+import jakarta.servlet.http.Cookie;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.http.MediaType;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.context.WebApplicationContext;
+import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
+import org.springframework.security.oauth2.jwt.JwsHeader;
+import org.springframework.security.oauth2.jwt.JwtClaimsSet;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.security.oauth2.jwt.JwtEncoder;
+import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
+import tools.jackson.databind.json.JsonMapper;
+
+import static com.godateer.godateer_orders.customer.CustomerRegistrationService.Outcome.*;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest
+@EnabledIfEnvironmentVariable(named = "REGISTRATION_TEST_DB_URL",
+		matches = "jdbc:postgresql://127\\.0\\.0\\.1:[0-9]+/godateer_registration_test_[a-f0-9]{32}")
 class GodateerOrdersApplicationTests {
+	private static final String PASSWORD = "test password with spaces ";
+	private static final String ISSUER = "registration-integration-test";
+	private static final String AUDIENCE = "registration-test-api";
+	private static final String REFRESH_COOKIE = "godateer_refresh";
+	@Autowired
+	private CustomerRegistrationService registration;
 
-	@Test
-	void contextLoads() {
+	@Autowired
+	private JdbcClient jdbc;
+
+	@Autowired
+	private CapturingSender sender;
+
+	@Autowired
+	private TransactionTemplate transactions;
+
+	@Autowired
+	@Qualifier("springSecurityFilterChain")
+	private Filter security;
+
+	@Autowired
+	private JwtEncoder jwtEncoder;
+
+	@Autowired
+	private JwtDecoder jwtDecoder;
+
+	@Value("${app.auth.cookies.secure}")
+	private boolean secureCookies;
+
+	private MockMvc mvc;
+
+	@BeforeEach
+	void setUp(WebApplicationContext context) {
+		mvc = MockMvcBuilders.webAppContextSetup(context).addFilters(security).build();
 	}
 
+	@Test
+	void liquibaseExecutesBothSchemaChangesOnTheFreshDatabase() {
+		assertThat(jdbc.sql("""
+				SELECT id || ':' || exectype FROM public.databasechangelog
+				WHERE id IN ('create-customer-accounts', 'create-email-verification-tokens')
+				ORDER BY orderexecuted
+				""").query(String.class).list()).containsExactly(
+						"create-customer-accounts:EXECUTED", "create-email-verification-tokens:EXECUTED");
+	}
+
+	@TestConfiguration(proxyBeanMethods = false)
+	static class MailConfiguration {
+		@Bean
+		CapturingSender verificationEmailSender(JdbcClient jdbc) {
+			return new CapturingSender(jdbc);
+		}
+	}
+
+	static class CapturingSender implements VerificationEmailSender {
+		private final ConcurrentHashMap<String, BlockingQueue<URI>> links = new ConcurrentHashMap<>();
+		private final JdbcClient jdbc;
+
+		CapturingSender(JdbcClient jdbc) {
+			this.jdbc = jdbc;
+		}
+
+		@Override
+		public void send(String recipient, URI link) {
+			byte[] hash;
+			try {
+				hash = MessageDigest.getInstance("SHA-256")
+						.digest(link.getFragment().getBytes(StandardCharsets.US_ASCII));
+			} catch (java.security.NoSuchAlgorithmException impossible) {
+				throw new IllegalStateException(impossible);
+			}
+			jdbc.sql("""
+					SELECT token.account_id FROM email_verification_tokens token
+					JOIN customer_accounts account ON account.id = token.account_id
+					WHERE account.email = :email AND token.token_hash = :hash
+					""").param("email", recipient).param("hash", hash).query(Long.class).single();
+			links.computeIfAbsent(recipient, ignored -> new LinkedBlockingQueue<>()).add(link);
+		}
+
+		URI awaitLink(String email) throws Exception {
+			URI link = links.computeIfAbsent(email, ignored -> new LinkedBlockingQueue<>()).poll(10, TimeUnit.SECONDS);
+			assertThat(link).as("a verification email for a committed token").isNotNull();
+			return link;
+		}
+
+		boolean hasLink(String email) {
+			return links.containsKey(email);
+		}
+	}
+
+	@DynamicPropertySource
+	static void database(DynamicPropertyRegistry properties) {
+		byte[] signingKey = new byte[32];
+		new SecureRandom().nextBytes(signingKey);
+		String encodedKey = Base64.getEncoder().encodeToString(signingKey);
+		properties.add("app.auth.jwt.signing-key", () -> encodedKey);
+		properties.add("app.auth.jwt.issuer", () -> ISSUER);
+		properties.add("app.auth.jwt.audience", () -> AUDIENCE);
+		for (String prefix : new String[] {"spring.datasource.", "spring.liquibase."}) {
+			properties.add(prefix + "url", () -> System.getenv("REGISTRATION_TEST_DB_URL"));
+			properties.add(prefix + (prefix.equals("spring.liquibase.") ? "user" : "username"),
+					() -> System.getenv("REGISTRATION_TEST_DB_USER"));
+			properties.add(prefix + "password", () -> System.getenv().getOrDefault("REGISTRATION_TEST_DB_PASSWORD", ""));
+		}
+	}
+
+	@Test
+	void verifiedLoginUsesTheExactPasswordAndTokenIdentifiesTheCustomer() throws Exception {
+		String email = newEmail();
+		long id = verifiedAccount(email);
+
+		var response = login(" " + email.toUpperCase(Locale.ROOT) + " ", PASSWORD)
+				.andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+				.andReturn();
+		assertRefreshCookie(response);
+		String token = new JsonMapper().readTree(response.getResponse().getContentAsString())
+				.get("accessToken").asText();
+		var jwt = jwtDecoder.decode(token);
+		assertThat(jwt.getSubject()).isEqualTo(Long.toString(id));
+		assertThat(Duration.between(jwt.getIssuedAt(), jwt.getExpiresAt())).isEqualTo(Duration.ofMinutes(15));
+		assertThat(jwt.getClaimAsString("iss")).isEqualTo(ISSUER);
+		assertThat(jwt.getAudience()).containsExactly(AUDIENCE);
+		mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token))
+				.andExpect(status().isOk())
+				.andExpect(content().json("""
+						{"id":%d,"name":"Customer","email":"%s"}
+						""".formatted(id, email), org.springframework.test.json.JsonCompareMode.STRICT))
+				.andExpect(header().doesNotExist("Set-Cookie"));
+	}
+
+	@Test
+	void loginDenialsAreIndistinguishable() throws Exception {
+		String verified = newEmail();
+		verifiedAccount(verified);
+		String unverified = newEmail();
+		register(unverified);
+
+		String wrongPassword = login(verified, PASSWORD.strip()).andExpect(status().isUnauthorized())
+				.andReturn().getResponse().getContentAsString();
+		String unknownEmail = login(newEmail(), PASSWORD).andExpect(status().isUnauthorized())
+				.andReturn().getResponse().getContentAsString();
+		String unverifiedEmail = login(unverified, PASSWORD).andExpect(status().isUnauthorized())
+				.andReturn().getResponse().getContentAsString();
+		assertThat(wrongPassword).isEqualTo(unknownEmail).isEqualTo(unverifiedEmail)
+				.contains("Authentication failed.").doesNotContain(PASSWORD, "accessToken");
+	}
+
+	@Test
+	void malformedLoginReturnsBadRequest() throws Exception {
+		login("invalid-email", PASSWORD).andExpect(status().isBadRequest());
+		mvc.perform(withCsrf(post("/api/auth/login")).contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"email":"valid@example.test","password":123456789012345}
+						""")).andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void meRejectsMissingTamperedExpiredAndIncorrectClaims() throws Exception {
+		long id = verifiedAccount(newEmail());
+		Instant now = Instant.now();
+		String signed = signedToken(id, ISSUER, AUDIENCE, now, now.plusSeconds(900));
+		int signature = signed.lastIndexOf('.') + 1;
+		String tampered = signed.substring(0, signature) + (signed.charAt(signature) == 'A' ? 'B' : 'A')
+				+ signed.substring(signature + 1);
+
+		mvc.perform(get("/api/auth/me")).andExpect(status().isUnauthorized());
+		for (String token : List.of(tampered, signedToken(id, ISSUER, AUDIENCE, now.minusSeconds(900), now.minusSeconds(1)),
+				signedToken(id, "wrong-issuer", AUDIENCE, now, now.plusSeconds(900)),
+				signedToken(id, ISSUER, "wrong-audience", now, now.plusSeconds(900)))) {
+			mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token))
+					.andExpect(status().isUnauthorized());
+		}
+		mvc.perform(get("/actuator/health")).andExpect(status().isOk());
+	}
+
+	@Test
+	void refreshRotatesTheTokenAndPreservesTheAbsoluteExpiry() throws Exception {
+		String email = newEmail();
+		long accountId = verifiedAccount(email);
+		var loggedIn = login(email, PASSWORD).andExpect(status().isOk()).andReturn();
+		Cookie first = assertRefreshCookie(loggedIn);
+		OffsetDateTime originalExpiry = sessionExpiry(accountId);
+		assertThat(Duration.between(Instant.now(), originalExpiry.toInstant()))
+				.isBetween(Duration.ofDays(6), Duration.ofDays(7));
+
+		var rotated = refresh(first).andExpect(status().isOk()).andReturn();
+		Cookie replacement = assertRefreshCookie(rotated);
+		assertThat(replacement.getValue()).isNotEqualTo(first.getValue());
+		assertThat(accessToken(rotated)).isNotEqualTo(accessToken(loggedIn));
+		assertThat(rotated.getResponse().getContentAsString()).doesNotContain(replacement.getValue());
+		var jwt = jwtDecoder.decode(accessToken(rotated));
+		assertThat(jwt.getSubject()).isEqualTo(Long.toString(accountId));
+		assertThat(Duration.between(jwt.getIssuedAt(), jwt.getExpiresAt())).isEqualTo(Duration.ofMinutes(15));
+		assertThat(sessionExpiry(accountId)).isEqualTo(originalExpiry);
+		assertThat(jdbc.sql("""
+				SELECT token.token_hash FROM customer_refresh_tokens token
+				JOIN customer_refresh_sessions session USING (family_id)
+				WHERE session.account_id = :accountId AND token.rotated_at IS NULL
+				""").param("accountId", accountId).query(byte[].class).single())
+				.isEqualTo(MessageDigest.getInstance("SHA-256")
+						.digest(replacement.getValue().getBytes(StandardCharsets.US_ASCII)));
+	}
+
+	@Test
+	void replayCommitsFamilyRevocationAndLeavesOtherSessionsUsable() throws Exception {
+		String email = newEmail();
+		verifiedAccount(email);
+		Cookie first = loginCookie(email);
+		Cookie otherFamily = loginCookie(email);
+		Cookie replacement = assertRefreshCookie(refresh(first).andExpect(status().isOk()).andReturn());
+
+		refresh(first).andExpect(status().isUnauthorized());
+		refresh(replacement).andExpect(status().isUnauthorized());
+		refresh(otherFamily).andExpect(status().isOk());
+	}
+
+	@Test
+	void concurrentRefreshRotatesOnlyOnceAndRevokesTheReplayedFamily() throws Exception {
+		String email = newEmail();
+		verifiedAccount(email);
+		Cookie token = loginCookie(email);
+		var start = new CountDownLatch(1);
+		try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+			var first = executor.submit(() -> {
+				start.await();
+				return refresh(token).andReturn();
+			});
+			var second = executor.submit(() -> {
+				start.await();
+				return refresh(token).andReturn();
+			});
+			start.countDown();
+			var results = List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS));
+			assertThat(results).extracting(result -> result.getResponse().getStatus())
+					.containsExactlyInAnyOrder(200, 401);
+			var success = results.stream().filter(result -> result.getResponse().getStatus() == 200).findFirst()
+					.orElseThrow();
+			refresh(assertRefreshCookie(success)).andExpect(status().isUnauthorized());
+		}
+	}
+
+	@Test
+	void missingAndExpiredRefreshTokensAreRejected() throws Exception {
+		mvc.perform(withCsrf(post("/api/auth/refresh"))).andExpect(status().isUnauthorized());
+		String email = newEmail();
+		long accountId = verifiedAccount(email);
+		Cookie token = loginCookie(email);
+		jdbc.sql("""
+				UPDATE customer_refresh_sessions SET expires_at = clock_timestamp()
+				WHERE account_id = :accountId
+				""").param("accountId", accountId).update();
+		refresh(token).andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void logoutIsIdempotentRevokesTheFamilyAndExpiresTheCookie() throws Exception {
+		String email = newEmail();
+		verifiedAccount(email);
+		Cookie token = loginCookie(email);
+		for (int attempt = 0; attempt < 2; attempt++) {
+			var result = mvc.perform(withCsrf(post("/api/auth/logout")).cookie(token))
+					.andExpect(status().isNoContent()).andReturn();
+			Cookie expired = assertRefreshCookie(result);
+			assertThat(expired.getValue()).isEmpty();
+			assertThat(expired.getMaxAge()).isZero();
+		}
+		mvc.perform(withCsrf(post("/api/auth/logout"))).andExpect(status().isNoContent());
+		refresh(token).andExpect(status().isUnauthorized());
+	}
+
+	@Test
+	void cookieBasedPostsRequireMatchingCsrfCookieAndHeader() throws Exception {
+		String email = newEmail();
+		verifiedAccount(email);
+		Cookie token = loginCookie(email);
+		Cookie csrf = csrfCookie();
+		mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"email\":\"customer@example.test\",\"password\":\"example\"}"))
+				.andExpect(status().isForbidden());
+		mvc.perform(post("/api/auth/login").cookie(csrf).header("X-XSRF-TOKEN", "wrong-token"))
+				.andExpect(status().isForbidden());
+		mvc.perform(post("/api/auth/refresh").cookie(token, csrf)).andExpect(status().isForbidden());
+		mvc.perform(post("/api/auth/logout").cookie(token).header("X-XSRF-TOKEN", csrf.getValue()))
+				.andExpect(status().isForbidden());
+		refresh(token).andExpect(status().isOk());
+	}
+
+	private OffsetDateTime sessionExpiry(long accountId) {
+		return jdbc.sql("SELECT expires_at FROM customer_refresh_sessions WHERE account_id = :accountId")
+				.param("accountId", accountId).query(OffsetDateTime.class).single();
+	}
+
+	private Cookie csrfCookie() throws Exception {
+		var result = mvc.perform(get("/api/auth/csrf")).andExpect(status().isNoContent()).andReturn();
+		var csrf = result.getResponse().getCookie("XSRF-TOKEN");
+		assertThat(csrf).isNotNull();
+		assertThat(csrf.isHttpOnly()).isFalse();
+		assertThat(csrf.getPath()).isEqualTo("/");
+		assertThat(csrf.getSecure()).isEqualTo(secureCookies);
+		return csrf;
+	}
+
+	private MockHttpServletRequestBuilder withCsrf(MockHttpServletRequestBuilder request) throws Exception {
+		Cookie csrf = csrfCookie();
+		return request.cookie(csrf).header("X-XSRF-TOKEN", csrf.getValue());
+	}
+
+	private Cookie loginCookie(String email) throws Exception {
+		return assertRefreshCookie(login(email, PASSWORD).andExpect(status().isOk()).andReturn());
+	}
+
+	private Cookie assertRefreshCookie(MvcResult result) {
+		var response = result.getResponse();
+		var cookie = response.getCookie(REFRESH_COOKIE);
+		assertThat(cookie).isNotNull();
+		assertThat(cookie.getPath()).isEqualTo("/api/auth");
+		assertThat(cookie.isHttpOnly()).isTrue();
+		assertThat(cookie.getSecure()).isEqualTo(secureCookies);
+		assertThat(cookie.getAttribute("SameSite")).isEqualTo("Lax");
+		assertThat(response.getCookie("JSESSIONID")).isNull();
+		return cookie;
+	}
+
+	private String accessToken(MvcResult result) throws Exception {
+		return new JsonMapper().readTree(result.getResponse().getContentAsString()).get("accessToken").asText();
+	}
+
+	private ResultActions refresh(Cookie token) throws Exception {
+		return mvc.perform(withCsrf(post("/api/auth/refresh")).cookie(token));
+	}
+
+	private ResultActions login(String email, String password) throws Exception {
+		return mvc.perform(withCsrf(post("/api/auth/login")).contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"email":"%s","password":"%s"}
+						""".formatted(email, password)));
+	}
+
+	private long verifiedAccount(String email) throws Exception {
+		register(email);
+		assertThat(verify(sender.awaitLink(email).getFragment(), PASSWORD)).isEqualTo(204);
+		return jdbc.sql("SELECT id FROM customer_accounts WHERE email = :email")
+				.param("email", email).query(Long.class).single();
+	}
+
+	private String signedToken(long id, String issuer, String audience, Instant issued, Instant expiry) {
+		var claims = JwtClaimsSet.builder().subject(Long.toString(id)).issuer(issuer)
+				.audience(List.of(audience)).issuedAt(issued).expiresAt(expiry).build();
+		return jwtEncoder.encode(JwtEncoderParameters.from(JwsHeader.with(MacAlgorithm.HS256).build(), claims))
+				.getTokenValue();
+	}
+
+	@Test
+	void concurrentRequestsProduceOneUnverifiedCustomerAndOneDuplicate() throws Exception {
+		String email = UUID.randomUUID() + "+shop@example.com";
+		String password = "test password with spaces ";
+		var start = new CountDownLatch(1);
+		try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+			var lowerCase = executor.submit(() -> {
+				start.await();
+				return registration.register("Customer", email, password);
+			});
+			var upperCase = executor.submit(() -> {
+				start.await();
+				return registration.register("Customer", email.toUpperCase(Locale.ROOT), password);
+			});
+			start.countDown();
+			assertThat(List.of(lowerCase.get(15, TimeUnit.SECONDS), upperCase.get(15, TimeUnit.SECONDS)))
+					.containsExactlyInAnyOrder(REGISTERED, DUPLICATE_EMAIL);
+		}
+
+		var account = jdbc.sql("""
+				SELECT role, email_verified_at FROM customer_accounts WHERE normalized_email = :email
+				""").param("email", email).query().singleRow();
+		assertThat(account).containsEntry("role", "CUSTOMER").containsEntry("email_verified_at", null);
+		assertThrows(DuplicateKeyException.class, () -> jdbc.sql("""
+				INSERT INTO customer_accounts (name, email, normalized_email, password_hash, role)
+				VALUES ('Test', :email, :email, 'test-only', 'CUSTOMER')
+				""").param("email", email).update());
+	}
+
+	@Test
+	void registrationReturnsTheSameResponseForNewAndDuplicateAccounts() throws Exception {
+		String email = newEmail();
+		MvcResult registered = register(email);
+		URI link = sender.awaitLink(email);
+		MvcResult duplicate = register(email.toUpperCase(Locale.ROOT));
+
+		assertThat(registered.getResponse().getContentAsString())
+				.isEqualTo(duplicate.getResponse().getContentAsString())
+				.doesNotContain(email, PASSWORD, link.getFragment(), "REGISTERED", "DUPLICATE_EMAIL");
+		assertThat(registered.getResponse().getContentType()).isEqualTo(duplicate.getResponse().getContentType());
+		assertThat(link.getPath()).isEqualTo("/verify-email.html");
+		byte[] storedHash = jdbc.sql("""
+				SELECT token.token_hash FROM email_verification_tokens token
+				JOIN customer_accounts account ON account.id = token.account_id
+				WHERE account.email = :email
+				""").param("email", email).query(byte[].class).single();
+		assertThat(storedHash).isEqualTo(MessageDigest.getInstance("SHA-256")
+				.digest(link.getFragment().getBytes(StandardCharsets.US_ASCII)));
+		assertThat(isVerified(email)).isFalse();
+	}
+
+	@Test
+	void invalidRegistrationReturnsProblemDetailsWithoutEchoingTheRequest() throws Exception {
+		mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"name":"", "email":"invalid", "password":"must-not-echo"}
+						"""))
+				.andExpect(status().isBadRequest())
+				.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+				.andExpect(jsonPath("$.status").value(400))
+				.andExpect(content().string(not(containsString("must-not-echo"))));
+	}
+
+	@Test
+	void rollingBackRegistrationDiscardsTheAccountTokenAndEmail() {
+		String email = newEmail();
+		transactions.executeWithoutResult(transaction -> {
+			assertThat(registration.register("Customer", email, PASSWORD)).isEqualTo(REGISTERED);
+			assertThat(jdbc.sql("""
+					SELECT token.account_id FROM email_verification_tokens token
+					JOIN customer_accounts account ON account.id = token.account_id
+					WHERE account.email = :email
+					""").param("email", email).query(Long.class).optional()).isPresent();
+			transaction.setRollbackOnly();
+		});
+
+		assertThat(jdbc.sql("SELECT id FROM customer_accounts WHERE email = :email")
+				.param("email", email).query(Long.class).optional()).isEmpty();
+		assertThat(sender.hasLink(email)).isFalse();
+	}
+
+	@Test
+	void pagePreviewAndWrongPasswordLeaveTokenUsableThenVerificationConsumesIt() throws Exception {
+		String email = newEmail();
+		register(email);
+		URI link = sender.awaitLink(email);
+		mvc.perform(get(link.getPath())).andExpect(status().isOk());
+		mvc.perform(get("/api/auth/verify-email")).andExpect(status().isMethodNotAllowed());
+		assertThat(verify(link.getFragment(), "different signup password")).isEqualTo(400);
+		assertThat(isVerified(email)).isFalse();
+
+		assertThat(verify(link.getFragment(), PASSWORD)).isEqualTo(204);
+		assertThat(isVerified(email)).isTrue();
+		assertThat(verify(link.getFragment(), PASSWORD)).isEqualTo(400);
+	}
+
+	@Test
+	void expiredTokenDoesNotActivateTheAccount() throws Exception {
+		String email = newEmail();
+		register(email);
+		String token = sender.awaitLink(email).getFragment();
+		jdbc.sql("""
+				UPDATE email_verification_tokens SET expires_at = statement_timestamp()
+				WHERE account_id = (SELECT id FROM customer_accounts WHERE email = :email)
+				""").param("email", email).update();
+
+		assertThat(verify(token, PASSWORD)).isEqualTo(400);
+		assertThat(isVerified(email)).isFalse();
+	}
+
+	@Test
+	void concurrentVerificationConsumesTheTokenOnce() throws Exception {
+		String email = newEmail();
+		register(email);
+		String token = sender.awaitLink(email).getFragment();
+		var start = new CountDownLatch(1);
+		try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+			var first = executor.submit(() -> {
+				start.await();
+				return verify(token, PASSWORD);
+			});
+			var second = executor.submit(() -> {
+				start.await();
+				return verify(token, PASSWORD);
+			});
+			start.countDown();
+			assertThat(List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS)))
+					.containsExactlyInAnyOrder(204, 400);
+		}
+		assertThat(isVerified(email)).isTrue();
+	}
+
+	@Test
+	void resendUsesTheSameAcceptedResponseAndValidatesEmailSyntax() throws Exception {
+		String unverified = newEmail();
+		register(unverified);
+		sender.awaitLink(unverified);
+		String verified = newEmail();
+		verifiedAccount(verified);
+
+		String accepted = resend(unverified).andExpect(status().isAccepted())
+				.andExpect(header().string("Cache-Control", "no-store"))
+				.andReturn().getResponse().getContentAsString();
+		for (String address : List.of(verified, newEmail())) {
+			resend(address).andExpect(status().isAccepted()).andExpect(content().string(accepted));
+		}
+		assertThat(accepted).contains("If email verification can proceed")
+				.doesNotContain(unverified, verified);
+		resend("invalid").andExpect(status().isBadRequest());
+		resendRequest("{\"email\":1234}").andExpect(status().isBadRequest());
+		assertThat(verificationLinkCount(verified)).isZero();
+	}
+
+	@Test
+	void concurrentResendsKeepTheOriginalLinkUsableAndIssueOnlyOneNewLink() throws Exception {
+		String email = newEmail();
+		register(email);
+		URI original = sender.awaitLink(email);
+		// Move the original beyond the five-minute cooldown without expiring it.
+		setRemainingVerificationMinutes(email, 24);
+		try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+			var start = new CountDownLatch(1);
+			var first = executor.submit(() -> {
+				start.await();
+				return resend(email).andReturn().getResponse().getStatus();
+			});
+			var second = executor.submit(() -> {
+				start.await();
+				return resend(" " + email.toUpperCase(Locale.ROOT) + " ").andReturn().getResponse().getStatus();
+			});
+			start.countDown();
+			assertThat(first.get(10, TimeUnit.SECONDS)).isEqualTo(202);
+			assertThat(second.get(10, TimeUnit.SECONDS)).isEqualTo(202);
+		}
+		URI replacement = sender.awaitLink(email);
+		assertThat(replacement).isNotEqualTo(original);
+		assertThat(verificationLinkCount(email)).isEqualTo(2);
+		resend(email).andExpect(status().isAccepted());
+		assertThat(verify(original.getFragment(), PASSWORD)).isEqualTo(204);
+		assertThat(verify(replacement.getFragment(), PASSWORD)).isEqualTo(400);
+		assertThat(verificationLinkCount(email)).isZero();
+	}
+
+	@Test
+	void resendRecoversAnExpiredLinkWithoutChangingTheSignupPassword() throws Exception {
+		String email = newEmail();
+		register(email);
+		URI expired = sender.awaitLink(email);
+		setRemainingVerificationMinutes(email, -1);
+
+		resend(email).andExpect(status().isAccepted());
+		URI replacement = sender.awaitLink(email);
+		assertThat(verificationLinkCount(email)).isEqualTo(1);
+		assertThat(verify(expired.getFragment(), PASSWORD)).isEqualTo(400);
+		assertThat(verify(replacement.getFragment(), "different signup password")).isEqualTo(400);
+		assertThat(verify(replacement.getFragment(), PASSWORD)).isEqualTo(204);
+		assertThat(verify(replacement.getFragment(), PASSWORD)).isEqualTo(400);
+	}
+
+	private ResultActions resend(String email) throws Exception {
+		return resendRequest(new JsonMapper().writeValueAsString(java.util.Map.of("email", email)));
+	}
+
+	private ResultActions resendRequest(String body) throws Exception {
+		return mvc.perform(post("/api/auth/resend-verification").contentType(MediaType.APPLICATION_JSON).content(body));
+	}
+
+	private int verificationLinkCount(String email) {
+		return jdbc.sql("""
+				SELECT count(*) FROM email_verification_tokens token
+				JOIN customer_accounts account ON account.id = token.account_id
+				WHERE account.email = :email
+				""").param("email", email).query(Integer.class).single();
+	}
+
+	private void setRemainingVerificationMinutes(String email, int minutes) {
+		jdbc.sql("""
+				UPDATE email_verification_tokens SET expires_at = clock_timestamp() + make_interval(mins => :minutes)
+				WHERE account_id = (SELECT id FROM customer_accounts WHERE email = :email)
+				""").param("email", email).param("minutes", minutes).update();
+	}
+
+	private MvcResult register(String email) throws Exception {
+		return mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"name":"Customer","email":"%s","password":"%s"}
+						""".formatted(email, PASSWORD)))
+				.andExpect(status().isAccepted())
+				.andExpect(jsonPath("$.message").isString())
+				.andReturn();
+	}
+
+	private int verify(String token, String password) throws Exception {
+		return mvc.perform(post("/api/auth/verify-email").contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"token":"%s","password":"%s"}
+						""".formatted(token, password)))
+				.andExpect(header().doesNotExist("Set-Cookie"))
+				.andReturn().getResponse().getStatus();
+	}
+
+	private boolean isVerified(String email) {
+		return jdbc.sql("SELECT email_verified_at IS NOT NULL FROM customer_accounts WHERE email = :email")
+				.param("email", email).query(Boolean.class).single();
+	}
+
+	private static String newEmail() {
+		return UUID.randomUUID() + "@example.com";
+	}
 }

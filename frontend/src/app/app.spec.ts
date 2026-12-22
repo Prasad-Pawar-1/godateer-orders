@@ -1,15 +1,16 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { App } from './app';
+import { provideRouter } from '@angular/router';
+import { Home } from './home';
 
-describe('App', () => {
+describe('Home', () => {
   let http: HttpTestingController;
 
   beforeEach(async () => {
     await TestBed.configureTestingModule({
-      imports: [App],
-      providers: [provideHttpClient(), provideHttpClientTesting()],
+      imports: [Home],
+      providers: [provideRouter([]), provideHttpClient(), provideHttpClientTesting()],
     }).compileComponents();
     http = TestBed.inject(HttpTestingController);
   });
@@ -17,12 +18,14 @@ describe('App', () => {
   afterEach(() => http.verify());
 
   it('shows loading and then displays the backend status', () => {
-    const fixture = TestBed.createComponent(App);
+    const fixture = TestBed.createComponent(Home);
     fixture.detectChanges();
     const page = fixture.nativeElement as HTMLElement;
     const status = page.querySelector('[role="status"]');
 
-    expect(page.querySelector('h1')?.textContent).toContain('Hello, frontend');
+    expect(page.querySelector('h1')?.textContent?.replace(/\s+/g, ' ')).toContain('Fresh oyster mushrooms');
+    expect(page.querySelector('a[href="/register"]')).not.toBeNull();
+    expect(page.querySelector('a[href="/login"]')).not.toBeNull();
     expect(status?.textContent).toContain('Checking backend health');
 
     http.expectOne({ method: 'GET', url: '/actuator/health' }).flush({ status: 'UP' });
@@ -32,7 +35,7 @@ describe('App', () => {
   });
 
   it('shows an error when the backend returns HTTP 503', () => {
-    const fixture = TestBed.createComponent(App);
+    const fixture = TestBed.createComponent(Home);
     const page = fixture.nativeElement as HTMLElement;
 
     http.expectOne({ method: 'GET', url: '/actuator/health' }).flush(

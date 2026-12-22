@@ -1,0 +1,312 @@
+import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { TestBed } from '@angular/core/testing';
+import { Router, provideRouter } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
+import { firstValueFrom } from 'rxjs';
+import { routes } from '../app.routes';
+import { authInterceptor } from './auth.interceptor';
+import { AuthService } from './auth.service';
+
+describe('Customer sign-in', () => {
+  const credentials = { email: 'customer@example.test', password: ' exact password with spaces ' };
+  let http: HttpTestingController;
+  let harness: RouterTestingHarness;
+  let router: Router;
+  let auth: AuthService;
+
+  beforeEach(async () => {
+    document.cookie = 'XSRF-TOKEN=; Max-Age=0; Path=/';
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter(routes),
+        provideHttpClient(withInterceptors([authInterceptor])),
+        provideHttpClientTesting(),
+      ],
+    });
+    http = TestBed.inject(HttpTestingController);
+    router = TestBed.inject(Router);
+    auth = TestBed.inject(AuthService);
+    harness = await RouterTestingHarness.create('/login');
+  });
+
+  afterEach(() => {
+    http.verify();
+    document.cookie = 'XSRF-TOKEN=; Max-Age=0; Path=/';
+  });
+
+  function finishCsrf(value = 'csrf-proof') {
+    const request = http.expectOne({ method: 'GET', url: '/api/auth/csrf' });
+    document.cookie = `XSRF-TOKEN=${value}; Path=/`;
+    request.flush(null, { status: 204, statusText: 'No Content' });
+  }
+
+  function fillAndSubmit(): void {
+    const page = harness.routeNativeElement!;
+    for (const [id, value] of Object.entries(credentials)) {
+      const input = page.querySelector<HTMLInputElement>('#' + id)!;
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    submit();
+  }
+
+  function submit(): void {
+    harness.routeNativeElement!.querySelector('form')!
+      .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    harness.detectChanges();
+  }
+
+  function loginRequest() {
+    return http.expectOne({ method: 'POST', url: '/api/auth/login' });
+  }
+
+  async function signIn(): Promise<void> {
+    fillAndSubmit();
+    finishCsrf();
+    loginRequest().flush({ accessToken: 'test-token' });
+    await harness.fixture.whenStable();
+    harness.detectChanges();
+  }
+
+  it('guards account navigation when the in-memory session is empty', async () => {
+    const navigation = harness.navigateByUrl('/account');
+    await vi.waitFor(() => finishCsrf());
+    http.expectOne('/api/auth/refresh').flush(null, { status: 401, statusText: 'Unauthorized' });
+    await navigation;
+    expect(router.url).toBe('/login');
+    http.expectNone('/api/auth/me');
+  });
+
+  it('waits for refresh during account navigation after reload', async () => {
+    const navigation = harness.navigateByUrl('/account');
+    await vi.waitFor(() => finishCsrf());
+    const refresh = http.expectOne({ method: 'POST', url: '/api/auth/refresh' });
+    expect(refresh.request.headers.get('X-XSRF-TOKEN')).toBe('csrf-proof');
+    expect(router.url).toBe('/login');
+    http.expectNone('/api/auth/me');
+    refresh.flush({ accessToken: 'restored-token' });
+    await navigation;
+
+    expect(router.url).toBe('/account');
+    const profile = http.expectOne('/api/auth/me');
+    expect(profile.request.headers.get('Authorization')).toBe('Bearer restored-token');
+    profile.flush({ id: 42, name: 'Restored Customer', email: credentials.email });
+    harness.detectChanges();
+    expect(harness.routeNativeElement!.textContent).toContain('Restored Customer');
+  });
+
+  it('submits once, preserves the password, and fetches the signed-in profile', async () => {
+    fillAndSubmit();
+    submit();
+    http.expectNone('/api/auth/login');
+    finishCsrf();
+    const login = loginRequest();
+    expect(login.request.body).toEqual(credentials);
+    expect(login.request.headers.has('Authorization')).toBe(false);
+    expect(login.request.headers.get('X-XSRF-TOKEN')).toBe('csrf-proof');
+    expect(harness.routeNativeElement!.querySelector('fieldset')?.disabled).toBe(true);
+    login.flush({ accessToken: 'test-token' });
+    await harness.fixture.whenStable();
+    harness.detectChanges();
+
+    expect(router.url).toBe('/account');
+    const profile = http.expectOne({ method: 'GET', url: '/api/auth/me' });
+    expect(profile.request.headers.get('Authorization')).toBe('Bearer test-token');
+    profile.flush({ id: 42, name: 'Customer Name', email: credentials.email });
+    harness.detectChanges();
+    expect(harness.routeNativeElement!.textContent).toContain('Customer Name');
+    expect(harness.routeNativeElement!.textContent).toContain(credentials.email);
+  });
+
+  it('shows a generic error on a login 401 and permits a retry', () => {
+    fillAndSubmit();
+    finishCsrf();
+    loginRequest().flush({ detail: 'Private backend detail' }, { status: 401, statusText: 'Unauthorized' });
+    harness.detectChanges();
+
+    expect(harness.routeNativeElement!.querySelector('[role="alert"]')?.textContent)
+      .toContain('Sign-in failed. Check your email and password.');
+    expect(harness.routeNativeElement!.textContent).not.toContain('Private backend detail');
+    expect(router.url).toBe('/login');
+    submit();
+    loginRequest().error(new ProgressEvent('error'));
+    harness.detectChanges();
+    expect(harness.routeNativeElement!.querySelector('[role="alert"]')?.textContent)
+      .toContain('Try again.');
+    expect(harness.routeNativeElement!.querySelector('fieldset')?.disabled).toBe(false);
+  });
+
+  it('shows a separate CSRF error and renews proof before the next login attempt', () => {
+    fillAndSubmit();
+    finishCsrf();
+    loginRequest().flush(null, { status: 403, statusText: 'Forbidden' });
+    harness.detectChanges();
+    expect(harness.routeNativeElement!.querySelector('[role="alert"]')?.textContent)
+      .toContain('security check for sign-in failed');
+    http.expectNone('/api/auth/refresh');
+
+    submit();
+    finishCsrf('renewed-proof');
+    const retry = loginRequest();
+    expect(retry.request.headers.get('X-XSRF-TOKEN')).toBe('renewed-proof');
+    retry.flush(null, { status: 401, statusText: 'Unauthorized' });
+  });
+
+  it('attaches the token only to the explicitly protected same-origin endpoint', async () => {
+    await signIn();
+    http.expectOne('/api/auth/me').flush({ id: 1, name: 'Customer', email: credentials.email });
+    const client = TestBed.inject(HttpClient);
+
+    const sameOriginProfile = new URL('/api/auth/me', document.location.href).href;
+    client.get(sameOriginProfile).subscribe();
+    const protectedRequest = http.expectOne(sameOriginProfile);
+    expect(protectedRequest.request.headers.get('Authorization')).toBe('Bearer test-token');
+    protectedRequest.flush({});
+
+    const publicUrls = ['/api/auth/login', '/api/auth/register', '/api/auth/verify-email', '/actuator/health',
+      '/api/auth/me/other', 'https://external.example/api/auth/me', '//external.example/api/auth/me'];
+    for (const url of publicUrls) {
+      client.get(url).subscribe();
+      const request = http.expectOne(url);
+      expect(request.request.headers.has('Authorization')).toBe(false);
+      request.flush({});
+    }
+    client.post('/api/auth/register', {}).subscribe({ error: () => {} });
+    const register = http.expectOne({ method: 'POST', url: '/api/auth/register' });
+    expect(register.request.headers.has('Authorization')).toBe(false);
+    register.flush(null, { status: 401, statusText: 'Unauthorized' });
+    expect(auth.accessToken()).toBe('test-token');
+  });
+
+  it('refreshes on a protected 401 and retries the original request with the replacement token', async () => {
+    await signIn();
+    http.expectOne('/api/auth/me').flush(null, { status: 401, statusText: 'Unauthorized' });
+    const refresh = http.expectOne('/api/auth/refresh');
+    expect(refresh.request.headers.has('Authorization')).toBe(false);
+    expect(refresh.request.headers.get('X-XSRF-TOKEN')).toBe('csrf-proof');
+    refresh.flush({ accessToken: 'replacement-token' });
+    const retry = http.expectOne('/api/auth/me');
+    expect(retry.request.headers.get('Authorization')).toBe('Bearer replacement-token');
+    retry.flush({ id: 42, name: 'Recovered Customer', email: credentials.email });
+    harness.detectChanges();
+    expect(harness.routeNativeElement!.textContent).toContain('Recovered Customer');
+  });
+
+  it('shares one refresh for concurrent and late protected 401 responses', async () => {
+    await signIn();
+    http.expectOne('/api/auth/me').flush({ id: 1, name: 'Customer', email: credentials.email });
+    for (let request = 0; request < 3; request++) {
+      auth.getProfile().subscribe();
+    }
+    const [first, second, late] = http.match('/api/auth/me');
+    first.flush(null, { status: 401, statusText: 'Unauthorized' });
+    second.flush(null, { status: 401, statusText: 'Unauthorized' });
+    http.expectOne('/api/auth/refresh').flush({ accessToken: 'replacement-token' });
+    late.flush(null, { status: 401, statusText: 'Unauthorized' });
+
+    const retries = http.match('/api/auth/me');
+    expect(retries).toHaveLength(3);
+    for (const retry of retries) {
+      expect(retry.request.headers.get('Authorization')).toBe('Bearer replacement-token');
+      retry.flush({ id: 1, name: 'Customer', email: credentials.email });
+    }
+    http.expectNone('/api/auth/refresh');
+  });
+
+  it('clears a rejected session and redirects when refresh itself returns 401', async () => {
+    await signIn();
+    http.expectOne('/api/auth/me').flush(null, { status: 401, statusText: 'Unauthorized' });
+    http.expectOne('/api/auth/refresh').flush(null, { status: 401, statusText: 'Unauthorized' });
+    await harness.fixture.whenStable();
+
+    expect(auth.accessToken()).toBeNull();
+    expect(router.url).toBe('/login');
+  });
+
+  it('waits for the origin lock before refreshing and retains single-tab sharing', async () => {
+    let releaseOtherTab!: () => void;
+    const otherTab = new Promise<void>((resolve) => { releaseOtherTab = resolve; });
+    const request = vi.fn((_name: string, callback: () => Promise<string>) => otherTab.then(callback));
+    await withLocks(request, async () => {
+      const first = firstValueFrom(auth.refresh());
+      const second = firstValueFrom(auth.refresh());
+      expect(request).toHaveBeenCalledExactlyOnceWith('godateer-orders:session-cookie', expect.any(Function));
+      http.expectNone('/api/auth/csrf');
+      http.expectNone('/api/auth/refresh');
+
+      releaseOtherTab();
+      await vi.waitFor(() => finishCsrf());
+      const refresh = http.expectOne('/api/auth/refresh');
+      expect(refresh.request.headers.get('X-XSRF-TOKEN')).toBe('csrf-proof');
+      refresh.flush({ accessToken: 'replacement' });
+      await expect(Promise.all([first, second])).resolves.toEqual(['replacement', 'replacement']);
+      expect(auth.accessToken()).toBe('replacement');
+    });
+  });
+
+  it('does not send an unlocked refresh if the browser rejects lock acquisition', async () => {
+    const failure = new DOMException('Lock unavailable', 'SecurityError');
+    await withLocks(vi.fn().mockRejectedValueOnce(failure), async () => {
+      await expect(firstValueFrom(auth.refresh())).rejects.toBe(failure);
+      http.expectNone('/api/auth/refresh');
+      expect(auth.accessToken()).toBeNull();
+    });
+  });
+
+  async function withLocks(request: unknown, test: () => Promise<void>): Promise<void> {
+    const previous = Object.getOwnPropertyDescriptor(navigator, 'locks');
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+    try {
+      await test();
+    } finally {
+      if (previous) {
+        Object.defineProperty(navigator, 'locks', previous);
+      } else {
+        Reflect.deleteProperty(navigator, 'locks');
+      }
+    }
+  }
+
+  it('finishes delayed logout after the account page is destroyed and shares duplicate calls', async () => {
+    await signIn();
+    http.expectOne('/api/auth/me').flush({ id: 1, name: 'Customer', email: credentials.email });
+    harness.detectChanges();
+    harness.routeNativeElement!.querySelector<HTMLButtonElement>('button')!.click();
+    const request = http.expectOne('/api/auth/logout');
+    const duplicate = firstValueFrom(auth.logout());
+    http.expectNone('/api/auth/logout');
+
+    await harness.navigateByUrl('/');
+    http.expectOne('/actuator/health').flush({ status: 'UP' });
+    expect(request.cancelled).toBe(false);
+    expect(auth.accessToken()).toBe('test-token');
+    request.flush(null, { status: 204, statusText: 'No Content' });
+
+    await duplicate;
+    expect(auth.accessToken()).toBeNull();
+    expect(router.url).toBe('/');
+  });
+
+  it('keeps the session on logout failure and clears it only on success', async () => {
+    await signIn();
+    http.expectOne('/api/auth/me').flush({ id: 1, name: 'Customer', email: credentials.email });
+    harness.detectChanges();
+    const signOut = harness.routeNativeElement!.querySelector<HTMLButtonElement>('button')!;
+    signOut.click();
+    const failed = http.expectOne({ method: 'POST', url: '/api/auth/logout' });
+    expect(failed.request.headers.get('X-XSRF-TOKEN')).toBe('csrf-proof');
+    expect(failed.request.headers.has('Authorization')).toBe(false);
+    failed.error(new ProgressEvent('error'));
+    harness.detectChanges();
+    expect(auth.accessToken()).toBe('test-token');
+    expect(router.url).toBe('/account');
+    expect(harness.routeNativeElement!.textContent).toContain('Sign-out could not be confirmed.');
+
+    signOut.click();
+    http.expectOne('/api/auth/logout').flush(null, { status: 204, statusText: 'No Content' });
+    await harness.fixture.whenStable();
+    expect(auth.accessToken()).toBeNull();
+    expect(router.url).toBe('/login');
+  });
+});
