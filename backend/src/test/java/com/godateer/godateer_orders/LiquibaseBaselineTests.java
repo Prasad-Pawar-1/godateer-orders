@@ -1,6 +1,7 @@
 package com.godateer.godateer_orders;
 
 import java.util.List;
+import java.util.UUID;
 
 import liquibase.Contexts;
 import liquibase.LabelExpression;
@@ -45,7 +46,8 @@ class LiquibaseBaselineTests {
                 VALUES (:id, decode(repeat('ab', 32), 'hex'), TIMESTAMPTZ '2030-01-01 12:00:00+00')
                 """).param("id", accountId).update();
         var before = jdbc.sql("""
-                SELECT account.*, token.token_hash, token.expires_at
+                SELECT account.id, account.name, account.email, account.normalized_email, account.password_hash,
+                       account.role, account.email_verified_at, token.token_hash, token.expires_at
                 FROM public.customer_accounts account JOIN public.email_verification_tokens token
                      ON account.id = token.account_id
                 WHERE account.id = :id
@@ -61,17 +63,7 @@ class LiquibaseBaselineTests {
                 UNIQUE (normalized_email)
                 """).update();
 
-        String changelog = "db/changelog/db.changelog-master.xml";
-        try (var connection = dataSource.getConnection();
-                var resources = new liquibase.resource.ClassLoaderResourceAccessor()) {
-            var database = DatabaseFactory.getInstance()
-                    .findCorrectDatabaseImplementation(new JdbcConnection(connection));
-            database.setDefaultSchemaName("public");
-            try (var liquibase = new Liquibase(changelog, resources, database)) {
-                // Apply the catalogue table and stop just before the SKU migration.
-                liquibase.update(6, new Contexts(), new LabelExpression());
-            }
-        }
+        updateCount(6);
         long productId = jdbc.sql("""
                 INSERT INTO public.products (slug, name, description, pack_weight_grams, price_paise, active)
                 VALUES ('oyster-mushrooms-200g', 'Existing pack', 'Existing description', 200, 7300, TRUE)
@@ -82,8 +74,55 @@ class LiquibaseBaselineTests {
                 VALUES ('sample-pack', 'Sample pack', 'Sample description', 50, 500)
                 """).update();
 
+        // Re-run the always-run baseline check, then apply the final pre-RBAC SKU changeset.
+        updateCount(2);
+        assertThat(jdbc.sql("SELECT sku FROM public.products WHERE id = :id")
+                .param("id", productId).query(String.class).single()).isEqualTo("GOD-OYS-FRESH-200");
+        assertThat(jdbc.sql("""
+                SELECT count(*) FROM public.databasechangelog WHERE id = 'add-shared-account-authorization'
+                """).query(Long.class).single()).isZero();
+        assertThat(before.query().singleRow()).usingRecursiveComparison().isEqualTo(legacyRow);
+
+        long unverifiedId = jdbc.sql("""
+                INSERT INTO public.customer_accounts (name, email, normalized_email, password_hash, role)
+                VALUES ('Pending Customer', 'pending@example.test', 'pending@example.test', 'fixture-hash', 'CUSTOMER')
+                RETURNING id
+                """).query(Long.class).single();
+        jdbc.sql("""
+                INSERT INTO public.email_verification_tokens (account_id, token_hash, expires_at)
+                VALUES (:id, decode(repeat('bc', 32), 'hex'), TIMESTAMPTZ '2030-01-01 12:00:00+00'),
+                       (:id, decode(repeat('bd', 32), 'hex'), TIMESTAMPTZ '2030-01-01 12:05:00+00')
+                """).param("id", unverifiedId).update();
+        var pendingTokens = jdbc.sql("""
+                SELECT token_hash, expires_at FROM public.email_verification_tokens WHERE account_id = :id ORDER BY token_hash
+                """).param("id", unverifiedId);
+        var priorPendingTokens = pendingTokens.query().listOfRows();
+
+        UUID family = UUID.randomUUID();
+        jdbc.sql("UPDATE public.customer_accounts SET email_verified_at = statement_timestamp() WHERE id = :id")
+                .param("id", accountId).update();
+        legacyRow = before.query().singleRow();
+        jdbc.sql("""
+                INSERT INTO public.customer_refresh_sessions (family_id, account_id, expires_at)
+                VALUES (:family, :account, TIMESTAMPTZ '2030-01-01 12:00:00+00')
+                """).param("family", family).param("account", accountId).update();
+        jdbc.sql("""
+                INSERT INTO public.customer_refresh_tokens (family_id, token_hash)
+                VALUES (:family, decode(repeat('cd', 32), 'hex'))
+                """).param("family", family).update();
+
         update();
         assertThat(schemaChanges()).containsExactly("MARK_RAN", "MARK_RAN");
+        assertThat(pendingTokens.query().listOfRows()).usingRecursiveComparison().isEqualTo(priorPendingTokens);
+        assertThat(jdbc.sql("SELECT enabled, auth_version FROM public.customer_accounts WHERE id = :id")
+                .param("id", accountId).query().singleRow())
+                .containsEntry("enabled", true).containsEntry("auth_version", 0L);
+        assertThat(jdbc.sql("""
+                SELECT count(*) FROM public.customer_refresh_sessions s
+                JOIN public.customer_refresh_tokens t USING (family_id)
+                WHERE s.family_id = :family AND s.account_id = :account AND s.revoked_at IS NULL
+                  AND t.token_hash = decode(repeat('cd', 32), 'hex')
+                """).param("family", family).param("account", accountId).query(Long.class).single()).isEqualTo(1);
         assertThat(jdbc.sql("""
                 SELECT id, sku, name, pack_weight_grams, price_paise, active
                 FROM public.products WHERE slug = 'oyster-mushrooms-200g'
@@ -112,6 +151,19 @@ class LiquibaseBaselineTests {
                 SELECT exectype FROM public.databasechangelog WHERE id IN
                     ('create-customer-accounts', 'create-email-verification-tokens') ORDER BY orderexecuted
                 """).query(String.class).list();
+    }
+
+    private void updateCount(int count) throws Exception {
+        String changelog = "db/changelog/db.changelog-master.xml";
+        try (var connection = dataSource.getConnection();
+                var resources = new liquibase.resource.ClassLoaderResourceAccessor()) {
+            var database = DatabaseFactory.getInstance()
+                    .findCorrectDatabaseImplementation(new JdbcConnection(connection));
+            database.setDefaultSchemaName("public");
+            try (var liquibase = new Liquibase(changelog, resources, database)) {
+                liquibase.update(count, new Contexts(), new LabelExpression());
+            }
+        }
     }
 
     private void update() throws LiquibaseException {

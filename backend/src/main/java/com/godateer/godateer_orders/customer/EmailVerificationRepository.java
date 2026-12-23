@@ -40,7 +40,7 @@ class EmailVerificationRepository {
     Optional<Recipient> lockUnverifiedRecipient(String normalizedEmail) {
         return jdbc.query("""
                 SELECT id, email FROM customer_accounts
-                WHERE normalized_email = ? AND role = 'CUSTOMER' AND email_verified_at IS NULL
+                WHERE normalized_email = ? AND enabled AND role = 'CUSTOMER' AND email_verified_at IS NULL
                 FOR UPDATE
                 """, statement -> statement.setString(1, normalizedEmail),
                 result -> result.next()
@@ -71,7 +71,7 @@ class EmailVerificationRepository {
                 JOIN customer_accounts account ON account.id = token.account_id
                 WHERE token.token_hash = ?
                   AND token.expires_at > statement_timestamp()
-                  AND account.role = 'CUSTOMER' AND account.email_verified_at IS NULL
+                  AND account.enabled AND account.role = 'CUSTOMER' AND account.email_verified_at IS NULL
                 """, statement -> statement.setBytes(1, tokenHash),
                 result -> result.next()
                         ? Optional.of(new VerificationCandidate(result.getLong(1), result.getString(2)))
@@ -82,7 +82,7 @@ class EmailVerificationRepository {
         // Resends and verification take the account lock before changing its tokens.
         boolean locked = jdbc.query("""
                 SELECT id FROM customer_accounts
-                WHERE id = ? AND role = 'CUSTOMER' AND email_verified_at IS NULL
+                WHERE id = ? AND enabled AND role = 'CUSTOMER' AND email_verified_at IS NULL
                 FOR UPDATE
                 """, statement -> statement.setLong(1, accountId), result -> {
                     return result.next();

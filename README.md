@@ -83,7 +83,7 @@ Supply passwords through the process environment. Liquibase manages the PostgreS
 
 The PowerShell example generates a new local key each time. Previously issued tokens become invalid when the key changes. Keep the key out of files committed to Git.
 
-Verified customers can send `email` and `password` to `POST /api/auth/login` and receive an `accessToken` valid for 15 minutes. Send it as `Authorization: Bearer <accessToken>` to `GET /api/auth/me` to read the customer's ID, name, and email.
+Verified, enabled accounts can send `email` and `password` to `POST /api/auth/login` and receive an `accessToken` valid for 15 minutes. Send it as `Authorization: Bearer <accessToken>` to `GET /api/auth/me` to read the account's ID, name, email, and role. Public registration always creates a `CUSTOMER`. Changing a role or enabled status invalidates access and refresh credentials issued before that change.
 
 ### Refresh sessions and CSRF
 
@@ -106,6 +106,20 @@ The resend cooldown is enforced in PostgreSQL across backend instances. Each pro
 ### Initialize a fresh database
 
 Create an empty PostgreSQL database with a `public` schema and give the configured database role permission to create tables there. Start the backend using the appropriate Spring profile. Liquibase applies the account, verification, refresh-session and verification-resend changesets through `backend/src/main/resources/db/changelog/db.changelog-master.xml`.
+
+### Provision the first SUPER_ADMIN
+
+Use an authorized operator terminal and a staff email separate from any customer account. Before running the command, confirm the business owner controls that mailbox through a trusted out-of-band check. Typing `YES` attests to that check and records the email as verified. The command prompts for a 15–128-character password twice without echoing it.
+
+In an interactive Windows PowerShell terminal, enter the backend directory and run the usual database and JWT environment setup from **Start Spring Boot**. Stop before the `spring-boot:run` line. Ensure that profile points to the intended database and then run:
+
+```powershell
+.\mvnw.cmd package -DskipTests
+if ($LASTEXITCODE -ne 0) { throw 'Backend build failed' }
+java.exe -jar .\target\godateer-orders-0.0.1-SNAPSHOT.jar --spring.profiles.active=dev,provision-super-admin --spring.main.web-application-type=none
+```
+
+For production use the `prod,provision-super-admin` profiles and the deployment environment settings. Invoke the JAR directly from a real terminal for password input. After success the command exits. A matching email or an existing `SUPER_ADMIN` causes it to stop without promoting or replacing an account. Sign in through the normal flow and confirm `GET /api/auth/me` reports `SUPER_ADMIN`. Start the web application without the provisioning profile.
 
 ### Upgrade a database managed by Flyway
 

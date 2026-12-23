@@ -27,11 +27,12 @@ class CustomerAccessTokens {
         this.audience = audience;
     }
 
-    String issue(long accountId) {
+    String issue(AuthenticatedAccount account) {
         Instant issuedAt = Instant.now();
         var claims = JwtClaimsSet.builder()
-                .subject(Long.toString(accountId))
+                .subject(Long.toString(account.id()))
                 .id(UUID.randomUUID().toString())
+                .claim("auth_version", account.authVersion())
                 .issuer(issuer)
                 .audience(List.of(audience))
                 .issuedAt(issuedAt)
