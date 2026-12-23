@@ -12,7 +12,6 @@ import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -93,13 +92,11 @@ class CustomerAuthController {
     }
 
     @GetMapping("/me")
-    ResponseEntity<?> me(@AuthenticationPrincipal Jwt principal) {
-        var profile = login.profile(Long.parseLong(principal.getSubject()));
-        if (profile.isEmpty()) {
-            return unauthorized();
-        }
-        return ResponseEntity.ok().body(profile.get());
+    AccountProfile me(@AuthenticationPrincipal AuthenticatedAccount account) {
+        return new AccountProfile(account.id(), account.name(), account.email(), account.role());
     }
+
+    private record AccountProfile(long id, String name, String email, AccountRole role) {}
 
     @PostMapping("/register")
     ResponseEntity<?> register(@RequestBody RegistrationRequest request) {

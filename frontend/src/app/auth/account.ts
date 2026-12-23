@@ -2,11 +2,11 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router, RouterLink } from '@angular/router';
-import { AuthService, CustomerProfile } from './auth.service';
+import { AccountProfile, AuthService } from './auth.service';
 
 type ProfileState =
   | { kind: 'loading' }
-  | { kind: 'loaded'; profile: CustomerProfile }
+  | { kind: 'loaded'; profile: AccountProfile }
   | { kind: 'error'; message: string };
 
 @Component({
@@ -29,6 +29,10 @@ type ProfileState =
             <dd>{{ current.profile.name }}</dd>
             <dt>Email</dt>
             <dd>{{ current.profile.email }}</dd>
+            @if (current.profile.role === 'ADMIN' || current.profile.role === 'SUPER_ADMIN') {
+              <dt>Staff role</dt>
+              <dd>{{ current.profile.role === 'SUPER_ADMIN' ? 'Super admin' : 'Admin' }}</dd>
+            }
           </dl>
         }
         @case ('error') {

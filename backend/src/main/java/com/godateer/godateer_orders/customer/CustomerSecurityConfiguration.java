@@ -2,6 +2,7 @@ package com.godateer.godateer_orders.customer;
 
 import java.time.Duration;
 import java.util.Base64;
+import java.util.List;
 
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -10,12 +11,15 @@ import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
 import org.springframework.security.oauth2.core.OAuth2Error;
 import org.springframework.security.oauth2.core.OAuth2TokenValidatorResult;
@@ -23,6 +27,7 @@ import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
+import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
@@ -35,7 +40,8 @@ import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 @Configuration(proxyBeanMethods = false)
 class CustomerSecurityConfiguration {
     @Bean
-    SecurityFilterChain customerSecurity(HttpSecurity http,
+    @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
+    SecurityFilterChain customerSecurity(HttpSecurity http, CustomerAccountRepository accounts,
             @Value("${app.auth.cookies.secure}") boolean secureCookies) throws Exception {
         AuthenticationEntryPoint unauthorized = (request, response, failure) -> {
             response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
@@ -65,11 +71,29 @@ class CustomerSecurityConfiguration {
                                 "/actuator/health", "/actuator/health/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/products").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/me").authenticated()
+                        .requestMatchers("/api/admin/accounts/**").hasRole("SUPER_ADMIN")
+                        .requestMatchers("/api/admin/**").hasAnyRole("ADMIN", "SUPER_ADMIN")
+                        .requestMatchers("/api/customer/**").hasRole("CUSTOMER")
                         .anyRequest().denyAll())
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(unauthorized))
                 .oauth2ResourceServer(resource -> resource.authenticationEntryPoint(unauthorized)
-                        .jwt(jwt -> {}))
+                        .jwt(jwt -> jwt.jwtAuthenticationConverter(token -> {
+                            var account = accounts.findEnabledVerifiedAccount(Long.parseLong(token.getSubject()))
+                                    .filter(current -> matchesAccountVersion(token.getClaims().get("auth_version"), current))
+                                    .orElseThrow(() -> new InvalidBearerTokenException("Invalid account session"));
+                            return UsernamePasswordAuthenticationToken.authenticated(account, null,
+                                    List.of(new SimpleGrantedAuthority("ROLE_" + account.role().name())));
+                        })))
                 .build();
+    }
+
+    private static boolean matchesAccountVersion(Object version, AuthenticatedAccount account) {
+        if (version == null) {
+            // Existing access tokens predate this claim and belong only to unchanged customer accounts.
+            return account.role() == AccountRole.CUSTOMER && account.authVersion() == 0;
+        }
+        return (version instanceof Integer || version instanceof Long)
+                && ((Number) version).longValue() == account.authVersion();
     }
 
     @Bean

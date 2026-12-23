@@ -37,4 +37,10 @@
     <changeSet id="add-product-sku" author="godateer">
         <sqlFile path="db/changelog/add-product-sku.sql"/>
     </changeSet>
+    <changeSet id="add-shared-account-authorization" author="godateer">
+        <sqlFile path="db/changelog/add-shared-account-authorization.sql"/>
+        <sqlFile path="db/changelog/invalidate-account-sessions.sql" splitStatements="false"/>
+        <sql>CREATE TRIGGER invalidate_account_sessions BEFORE UPDATE OF role, enabled ON public.customer_accounts
+            FOR EACH ROW EXECUTE FUNCTION public.invalidate_account_sessions()</sql>
+    </changeSet>
 </databaseChangeLog>

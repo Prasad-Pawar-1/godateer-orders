@@ -7,7 +7,10 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 public class GodateerOrdersApplication {
 
 	public static void main(String[] args) {
-		SpringApplication.run(GodateerOrdersApplication.class, args);
+		var context = SpringApplication.run(GodateerOrdersApplication.class, args);
+		if (context.getEnvironment().matchesProfiles("provision-super-admin")) {
+			context.close();
+		}
 	}
 
 }

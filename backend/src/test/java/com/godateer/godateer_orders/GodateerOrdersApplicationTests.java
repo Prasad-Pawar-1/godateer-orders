@@ -1,6 +1,8 @@
 package com.godateer.godateer_orders;
 
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,6 +23,7 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 import com.godateer.godateer_orders.customer.CustomerRegistrationService;
+import com.godateer.godateer_orders.customer.SuperAdminProvisioningService;
 import com.godateer.godateer_orders.customer.VerificationEmailSender;
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.Cookie;
@@ -31,6 +34,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestComponent;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.dao.DuplicateKeyException;
@@ -45,6 +49,8 @@ import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
@@ -96,6 +102,9 @@ class GodateerOrdersApplicationTests {
 	private boolean secureCookies;
 
 	private MockMvc mvc;
+
+	@Autowired
+	private SuperAdminProvisioningService provisioning;
 
 	@Test
 	@org.springframework.transaction.annotation.Transactional
@@ -170,6 +179,21 @@ class GodateerOrdersApplicationTests {
 		CapturingSender verificationEmailSender(JdbcClient jdbc) {
 			return new CapturingSender(jdbc);
 		}
+
+		@Bean
+		AuthorizationFixture authorizationFixture() {
+			return new AuthorizationFixture();
+		}
+	}
+
+	@TestComponent
+	@RestController
+	static class AuthorizationFixture {
+		@GetMapping({"/api/customer/test-authorization", "/api/admin/test-authorization",
+				"/api/admin/accounts/test-authorization"})
+		String authorization() {
+			return "allowed";
+		}
 	}
 
 	static class CapturingSender implements VerificationEmailSender {
@@ -243,9 +267,126 @@ class GodateerOrdersApplicationTests {
 		mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token))
 				.andExpect(status().isOk())
 				.andExpect(content().json("""
-						{"id":%d,"name":"Customer","email":"%s"}
+						{"id":%d,"name":"Customer","email":"%s","role":"CUSTOMER"}
 						""".formatted(id, email), org.springframework.test.json.JsonCompareMode.STRICT))
 				.andExpect(header().doesNotExist("Set-Cookie"));
+	}
+
+	@Test
+	void customerAndAdminAuthorizationUsesCurrentRoleAndRejectsStaleCredentials() throws Exception {
+		String email = newEmail();
+		long id = verifiedAccount(email);
+		MvcResult customer = login(email, PASSWORD).andExpect(status().isOk()).andReturn();
+		String customerToken = accessToken(customer);
+		Cookie customerRefresh = assertRefreshCookie(customer);
+		String legacy = signedToken(id, ISSUER, AUDIENCE, Instant.now(), Instant.now().plusSeconds(900));
+		bearerGet("/api/auth/me", legacy).andExpect(status().isOk()).andExpect(jsonPath("$.role").value("CUSTOMER"));
+		bearerGet("/api/customer/test-authorization", customerToken).andExpect(status().isOk());
+		bearerGet("/api/admin/test-authorization", customerToken).andExpect(status().isForbidden());
+		mvc.perform(get("/api/admin/test-authorization")).andExpect(status().isUnauthorized());
+
+		jdbc.sql("UPDATE customer_accounts SET role = 'ADMIN' WHERE id = :id").param("id", id).update();
+		bearerGet("/api/auth/me", customerToken).andExpect(status().isUnauthorized());
+		bearerGet("/api/admin/test-authorization", legacy).andExpect(status().isUnauthorized());
+		refresh(customerRefresh).andExpect(status().isUnauthorized());
+
+		MvcResult admin = login(email, PASSWORD).andExpect(status().isOk()).andReturn();
+		String adminToken = accessToken(admin);
+		bearerGet("/api/auth/me", adminToken).andExpect(status().isOk()).andExpect(jsonPath("$.role").value("ADMIN"));
+		bearerGet("/api/admin/test-authorization", adminToken).andExpect(status().isOk());
+		bearerGet("/api/admin/accounts/test-authorization", adminToken).andExpect(status().isForbidden());
+		bearerGet("/api/customer/test-authorization", adminToken).andExpect(status().isForbidden());
+		var refreshed = refresh(assertRefreshCookie(admin)).andExpect(status().isOk()).andReturn();
+		bearerGet("/api/auth/me", accessToken(refreshed)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.role").value("ADMIN"));
+	}
+
+	@Test
+	void disabledAccountCannotLogInUseItsOldJwtOrRefreshAfterReenablement() throws Exception {
+		String email = newEmail();
+		long id = verifiedAccount(email);
+		MvcResult loggedIn = login(email, PASSWORD).andExpect(status().isOk()).andReturn();
+		jdbc.sql("UPDATE customer_accounts SET enabled = FALSE WHERE id = :id").param("id", id).update();
+
+		login(email, PASSWORD).andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.detail").value("Authentication failed."));
+		bearerGet("/api/auth/me", accessToken(loggedIn)).andExpect(status().isUnauthorized());
+		refresh(assertRefreshCookie(loggedIn)).andExpect(status().isUnauthorized());
+
+		jdbc.sql("UPDATE customer_accounts SET enabled = TRUE WHERE id = :id").param("id", id).update();
+		bearerGet("/api/auth/me", accessToken(loggedIn)).andExpect(status().isUnauthorized());
+		refresh(assertRefreshCookie(loggedIn)).andExpect(status().isUnauthorized());
+		login(email, PASSWORD).andExpect(status().isOk());
+	}
+
+	@Test
+	void disabledCustomerCannotVerifyUntilReenabled() throws Exception {
+		String email = newEmail();
+		register(email);
+		String token = sender.awaitLink(email).getFragment();
+		jdbc.sql("UPDATE customer_accounts SET enabled = FALSE WHERE normalized_email = :email")
+				.param("email", email).update();
+		assertThat(verify(token, PASSWORD)).isEqualTo(400);
+		assertThat(isVerified(email)).isFalse();
+
+		jdbc.sql("UPDATE customer_accounts SET enabled = TRUE WHERE normalized_email = :email")
+				.param("email", email).update();
+		assertThat(verify(token, PASSWORD)).isEqualTo(204);
+	}
+
+	@Test
+	void registrationIgnoresInjectedPrivilegeFields() throws Exception {
+		String email = newEmail();
+		mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON).content("""
+				{"name":"Customer","email":"%s","password":"%s","role":"SUPER_ADMIN","enabled":false}
+				""".formatted(email, PASSWORD))).andExpect(status().isAccepted());
+		assertThat(jdbc.sql("SELECT role, enabled FROM customer_accounts WHERE email = :email")
+				.param("email", email).query().singleRow())
+				.containsEntry("role", "CUSTOMER").containsEntry("enabled", true);
+	}
+
+	@Test
+	void provisioningRejectsExistingEmailAndCreatesExactlyOneSuperAdminUnderContention() throws Exception {
+		String existing = newEmail();
+		verifiedAccount(existing);
+		assertThat(provisioning.provision("Owner", existing.toUpperCase(Locale.ROOT), PASSWORD))
+				.isEqualTo(SuperAdminProvisioningService.Outcome.ALREADY_EXISTS);
+		assertThat(provisioning.provision("Owner", newEmail(), "too short"))
+				.isEqualTo(SuperAdminProvisioningService.Outcome.INVALID_INPUT);
+
+		String first = newEmail();
+		String second = newEmail();
+		var start = new CountDownLatch(1);
+		try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+			var firstAttempt = executor.submit(() -> { start.await(); return provisioning.provision("Owner", first, PASSWORD); });
+			var secondAttempt = executor.submit(() -> { start.await(); return provisioning.provision("Owner", second, PASSWORD); });
+			start.countDown();
+			assertThat(List.of(firstAttempt.get(20, TimeUnit.SECONDS), secondAttempt.get(20, TimeUnit.SECONDS)))
+					.containsExactlyInAnyOrder(SuperAdminProvisioningService.Outcome.CREATED,
+							SuperAdminProvisioningService.Outcome.ALREADY_EXISTS);
+		}
+		String owner = jdbc.sql("SELECT email FROM customer_accounts WHERE role = 'SUPER_ADMIN'")
+				.query(String.class).single();
+		assertThat(owner).isIn(first, second);
+		assertThat(provisioning.provision("Another owner", newEmail(), PASSWORD))
+				.isEqualTo(SuperAdminProvisioningService.Outcome.ALREADY_EXISTS);
+
+		MvcResult signedIn = login(owner, PASSWORD).andExpect(status().isOk()).andReturn();
+		String token = accessToken(signedIn);
+		bearerGet("/api/auth/me", token).andExpect(status().isOk()).andExpect(jsonPath("$.role").value("SUPER_ADMIN"));
+		bearerGet("/api/admin/test-authorization", token).andExpect(status().isOk());
+		bearerGet("/api/admin/accounts/test-authorization", token).andExpect(status().isOk());
+		bearerGet("/api/customer/test-authorization", token).andExpect(status().isForbidden());
+		MvcResult refreshed = refresh(assertRefreshCookie(signedIn)).andExpect(status().isOk()).andReturn();
+		bearerGet("/api/auth/me", accessToken(refreshed)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.role").value("SUPER_ADMIN"));
+		Cookie rotated = assertRefreshCookie(refreshed);
+		mvc.perform(withCsrf(post("/api/auth/logout")).cookie(rotated)).andExpect(status().isNoContent());
+		refresh(rotated).andExpect(status().isUnauthorized());
+	}
+
+	private ResultActions bearerGet(String url, String token) throws Exception {
+		return mvc.perform(get(url).header("Authorization", "Bearer " + token));
 	}
 
 	@Test

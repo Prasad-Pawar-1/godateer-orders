@@ -44,11 +44,16 @@ class CustomerRefreshService {
     }
 
     @Transactional
-    SessionTokens start(long accountId) {
+    Optional<SessionTokens> start(long accountId, long expectedVersion) {
+        var account = accounts.lockEnabledVerifiedAccount(accountId)
+                .filter(current -> current.authVersion() == expectedVersion);
+        if (account.isEmpty()) {
+            return Optional.empty();
+        }
         var family = new CustomerRefreshRepository.Family(
                 UUID.randomUUID(), accountId, Instant.now().plus(lifetime), false);
         sessions.insertFamily(family.id(), family.accountId(), family.expiresAt());
-        return issue(family);
+        return Optional.of(issue(family, account.get()));
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -67,12 +72,15 @@ class CustomerRefreshService {
             // Returning normally commits the revocation before the controller returns 401.
             return Optional.empty();
         }
-        if (!family.expiresAt().isAfter(Instant.now())
-                || accounts.findVerifiedCustomer(family.accountId()).isEmpty()) {
+        if (!family.expiresAt().isAfter(Instant.now())) {
+            return Optional.empty();
+        }
+        var account = accounts.findEnabledVerifiedAccount(family.accountId());
+        if (account.isEmpty()) {
             return Optional.empty();
         }
         sessions.markRotated(hash);
-        return Optional.of(issue(family));
+        return Optional.of(issue(family, account.get()));
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -82,12 +90,12 @@ class CustomerRefreshService {
         }
     }
 
-    private SessionTokens issue(CustomerRefreshRepository.Family family) {
+    private SessionTokens issue(CustomerRefreshRepository.Family family, AuthenticatedAccount account) {
         byte[] entropy = new byte[32];
         random.nextBytes(entropy);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(entropy);
         sessions.insertToken(family.id(), hash(token));
-        return new SessionTokens(accessTokens.issue(family.accountId()), token, family.expiresAt());
+        return new SessionTokens(accessTokens.issue(account), token, family.expiresAt());
     }
 
     private static boolean validToken(String token) {

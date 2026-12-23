@@ -79,7 +79,7 @@ public class CustomerRegistrationService {
         return normalized;
     }
 
-    private static boolean validAccountField(String value, int maxLength) {
+    static boolean validAccountField(String value, int maxLength) {
         return !value.isEmpty() && value.codePointCount(0, value.length()) <= maxLength
                 && value.indexOf(0) == -1 && StandardCharsets.UTF_8.newEncoder().canEncode(value);
     }

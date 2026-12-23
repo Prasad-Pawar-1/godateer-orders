@@ -1,6 +1,5 @@
 package com.godateer.godateer_orders.customer;
 
-import java.util.Optional;
 import java.util.UUID;
 
 import jakarta.validation.Validator;
@@ -34,17 +33,15 @@ class CustomerLoginService {
             return new LoginResult(Outcome.INVALID_INPUT, null);
         }
 
-        var account = accounts.findCustomerCredentials(normalizedEmail);
+        var account = accounts.findCredentials(normalizedEmail);
         boolean matches = passwords.matches(password,
                 account.map(CustomerAccountRepository.Credentials::passwordHash).orElse(dummyHash));
-        if (!matches || account.isEmpty() || !account.get().verified()) {
+        if (!matches || account.isEmpty() || !account.get().verified() || !account.get().enabled()) {
             return new LoginResult(Outcome.INVALID_CREDENTIALS, null);
         }
 
-        return new LoginResult(Outcome.AUTHENTICATED, sessions.start(account.get().id()));
-    }
-
-    Optional<CustomerAccountRepository.CustomerProfile> profile(long accountId) {
-        return accounts.findVerifiedCustomer(accountId);
+        return sessions.start(account.get().id(), account.get().authVersion())
+                .map(tokens -> new LoginResult(Outcome.AUTHENTICATED, tokens))
+                .orElseGet(() -> new LoginResult(Outcome.INVALID_CREDENTIALS, null));
     }
 }

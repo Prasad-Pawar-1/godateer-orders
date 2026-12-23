@@ -19,10 +19,13 @@ interface AccessTokenResponse {
   accessToken: string;
 }
 
-export interface CustomerProfile {
+export type AccountRole = 'CUSTOMER' | 'ADMIN' | 'SUPER_ADMIN';
+
+export interface AccountProfile {
   id: number;
   name: string;
   email: string;
+  role: AccountRole;
 }
 
 @Injectable({ providedIn: 'root' })
@@ -130,8 +133,8 @@ export class AuthService {
     return this.csrfRequest;
   }
 
-  getProfile(): Observable<CustomerProfile> {
-    return this.http.get<CustomerProfile>(CUSTOMER_PROFILE_URL);
+  getProfile(): Observable<AccountProfile> {
+    return this.http.get<AccountProfile>(CUSTOMER_PROFILE_URL);
   }
 
   clearSessionIfCurrent(token: string | null): boolean {

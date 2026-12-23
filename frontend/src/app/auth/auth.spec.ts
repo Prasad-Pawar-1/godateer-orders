@@ -119,6 +119,16 @@ describe('Customer sign-in', () => {
     expect(harness.routeNativeElement!.textContent).toContain(credentials.email);
   });
 
+  it('shows the server-authoritative staff role on the account page', async () => {
+    await signIn();
+    http.expectOne('/api/auth/me').flush({
+      id: 1, name: 'Staff account', email: credentials.email, role: 'SUPER_ADMIN',
+    });
+    harness.detectChanges();
+    expect(harness.routeNativeElement!.textContent).toContain('Staff role');
+    expect(harness.routeNativeElement!.textContent).toContain('Super admin');
+  });
+
   it('shows a generic error on a login 401 and permits a retry', () => {
     fillAndSubmit();
     finishCsrf();
