@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      REGISTRATION_DB: godateer_registration_test_00000000000000000000000000000001
+      MIGRATION_DB: godateer_migration_test_00000000000000000000000000000002
+      REGISTRATION_TEST_DB_USER: godateer_ci
+      REGISTRATION_TEST_DB_PASSWORD: disposable-ci-only
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: godateer_ci
+          POSTGRES_PASSWORD: disposable-ci-only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U godateer_ci -d postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: |
+            backend/pom.xml
+            backend/.mvn/wrapper/maven-wrapper.properties
+      - name: Create disposable test databases
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES_CONTAINER" psql --username "$REGISTRATION_TEST_DB_USER" \
+            --dbname postgres --set ON_ERROR_STOP=1 \
+            --command "CREATE DATABASE $REGISTRATION_DB;" \
+            --command "CREATE DATABASE $MIGRATION_DB;"
+      - name: Run Maven tests
+        env:
+          POSTGRES_PORT: ${{ job.services.postgres.ports['5432'] }}
+        run: |
+          export REGISTRATION_TEST_DB_URL="jdbc:postgresql://127.0.0.1:$POSTGRES_PORT/$REGISTRATION_DB"
+          export MIGRATION_TEST_DB_URL="jdbc:postgresql://127.0.0.1:$POSTGRES_PORT/$MIGRATION_DB"
+          bash ./mvnw --batch-mode --no-transfer-progress test
+      - name: Require PostgreSQL integration coverage
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
+
+          for name in ("GodateerOrdersApplicationTests", "LiquibaseBaselineTests"):
+              report = Path("target/surefire-reports") / f"TEST-com.godateer.godateer_orders.{name}.xml"
+              if not report.is_file():
+                  raise SystemExit(f"Missing integration test report for {name}")
+              suite = ElementTree.parse(report).getroot()
+              total = int(suite.attrib["tests"])
+              skipped = int(suite.attrib["skipped"])
+              if total < 1 or skipped:
+                  raise SystemExit(f"{name}: expected tests and no skips, got {total} tests and {skipped} skips")
+              print(f"{name}: {total} tests, no skips")
+          PY
+
+  frontend:
+    name: Frontend tests and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.23.5'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test -- --watch=false
+      - run: npm run build -- --configuration production

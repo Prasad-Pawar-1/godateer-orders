@@ -22,7 +22,7 @@ Cart, delivery address, inventory, order, and staff dashboards remain future wor
 - Angular shares one refresh within each tab and coordinates cookie operations across tabs with Web Locks where supported. Browsers without Web Locks can still experience replay revocation during simultaneous refreshes. Keep tokens out of shared browser storage.
 - Registration mail runs in memory after commit. The resend endpoint provides recovery and enforces a cooldown. Apply deployment rate limits to public auth endpoints and keep credential failures generic.
 - Staff actions will need access auditing and an operational recovery procedure. Review health details, local SMTP assumptions, signing-key rotation, access-token lifetime and expired token and session cleanup.
-- The integration class combines authentication and catalogue tests. Extract reusable PostgreSQL and MVC setup as the first new feature test class needs it. Add CI that provisions the databases and verifies integration tests ran. README status still understates implemented features. Image mapping is currently a frontend SKU map. Document a supported fallback for new SKUs before adding admin catalogue editing.
+- The integration class combines authentication and catalogue tests. Extract reusable PostgreSQL and MVC setup as the first new feature test class needs it. README status still understates implemented features. Image mapping is currently a frontend SKU map. Document a supported fallback for new SKUs before adding admin catalogue editing.
 
 ## 3. Feature-based structure
 
@@ -134,6 +134,8 @@ Extend `AuthService` to expose a shared session/profile signal, clear it on logo
 - **Snapshots and explicit operations.** Preserve product prices and delivery information even after profile or product edits. Prefer explicit status transition actions over generic status patches. Soft deactivation preserves history. No new queue, service split, or identity vendor is required for the planned slices.
 
 ## 9. Testing strategy
+
+GitHub Actions runs **Backend tests** and **Frontend tests and build** independently on pull requests targeting `main` and pushes to `main`. The backend job provisions two disposable PostgreSQL 17 databases and requires non-skipped reports for both integration suites. The frontend job installs from the npm lockfile and runs the Angular unit tests and production build. Require both checks and human review before merging. [CI workflow](../.github/workflows/ci.yml) · [Development workflow](../AGENTS.md#feature-branches-and-pull-requests)
 
 - Extend the existing disposable PostgreSQL workflow in the root README. Run `mvnw.cmd clean test` with both documented test database URLs and require a non-skipped integration count in CI. Test fresh, Flyway adoption and Liquibase upgrade with pre-existing catalogue and authenticated customer rows. Check checksums and preserved IDs, verified state and refresh relationships.
 - Use backend unit tests for validation, role policy, price math and transition tables. Extend MockMvc security coverage for CUSTOMER/ADMIN/anonymous, switched roles, disabled users, cross-owner access, CSRF, disabled sessions and registration role injection. Use independent PostgreSQL transactions for default-address races, inventory contention, checkout key/contention races, rollback, and cancellation against parallel transitions.
