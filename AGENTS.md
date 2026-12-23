@@ -94,6 +94,16 @@ Keep the sandbox enabled and preserve system configuration.
 7. Explain important design decisions and technical concepts.
 8. Update relevant documentation.
 
+### Feature branches and pull requests
+
+- Fetch `origin` and synchronize local `main` with `origin/main` before starting a new feature. Create a feature branch before implementation.
+- Preserve unrelated local changes. Keep credentials, tokens, and local configuration out of Git.
+- Follow the requirements and agreed acceptance criteria. Use Liquibase for every database schema change.
+- Add appropriate tests for new functionality. Run relevant automated tests and `git diff --check` before committing. Check the staged diff with `git diff --cached --check`.
+- Create focused commits and concise pull request descriptions. Document meaningful implementation decisions and manual testing instructions.
+- Push only feature branches. Address review findings on the same feature branch.
+- Require human code review and successful CI before merging. Never automatically merge a pull request.
+
 ## Learning Objectives
 
 The project owner is an Angular developer transitioning
