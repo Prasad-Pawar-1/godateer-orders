@@ -279,6 +279,7 @@ describe('Customer sign-in', () => {
 
     await harness.navigateByUrl('/');
     http.expectOne('/actuator/health').flush({ status: 'UP' });
+    http.expectOne('/api/products').flush([]);
     expect(request.cancelled).toBe(false);
     expect(auth.accessToken()).toBe('test-token');
     request.flush(null, { status: 204, statusText: 'No Content' });

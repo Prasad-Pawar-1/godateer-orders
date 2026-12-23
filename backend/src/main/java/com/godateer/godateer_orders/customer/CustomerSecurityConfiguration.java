@@ -63,6 +63,7 @@ class CustomerSecurityConfiguration {
                                 "/api/auth/resend-verification",
                                 "/verify-email.html", "/verify-email.js",
                                 "/actuator/health", "/actuator/health/**").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/api/products").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/me").authenticated()
                         .anyRequest().denyAll())
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(unauthorized))

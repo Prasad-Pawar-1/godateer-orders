@@ -12,31 +12,28 @@
 </header>
 
 <main class="frame">
-  <section class="hero" aria-labelledby="product-title">
-    <div class="intro">
-      <p class="eyebrow">Godateer mushrooms</p>
-      <h1 id="product-title">Fresh oyster<br class="desktop-break"> mushrooms</h1>
-      <p class="description">Delicate, fan-shaped caps with tender stems. Sauté until golden, fold into a curry, or add to your favourite stir-fry.</p>
-
-      <div class="pack">
-        <span class="pack-weight">200 g</span>
-        <div>
-          <h2>Fresh oyster mushroom pack</h2>
-          <p>Grey oyster mushrooms</p>
+  <h1 class="eyebrow">Godateer catalogue</h1>
+  @let catalogue = products();
+  @switch (catalogue.kind) {
+    @case ('loading') {
+      <p role="status">Loading products…</p>
+    }
+    @case ('error') {
+      <p role="alert">The catalogue could not be loaded.</p>
+      <button class="retry" type="button" (click)="retryCatalogue()">Try again</button>
+    }
+    @case ('loaded') {
+      @if (catalogue.products.length) {
+        <div class="product-grid">
+          @for (product of catalogue.products; track product.id) {
+            <app-product-card [product]="product" />
+          }
         </div>
-      </div>
-    </div>
-
-    <figure>
-      <div class="product-image">
-        <img ngSrc="oyster-mushrooms.jpg" fill priority alt="Cluster of grey oyster mushrooms with layered fan-shaped caps">
-      </div>
-      <figcaption>
-        Oyster mushroom photo by <a href="https://commons.wikimedia.org/wiki/File:20210719_Pleurotus_ostreatus_001-016.jpg">Zinnmann</a> ·
-        <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>
-      </figcaption>
-    </figure>
-  </section>
+      } @else {
+        <p role="status">No products are listed right now.</p>
+      }
+    }
+  }
 </main>
 
 <footer class="frame site-footer">
