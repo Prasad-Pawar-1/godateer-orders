@@ -1,0 +1,115 @@
+<section class="account-section" aria-labelledby="profile-title">
+  <h2 id="profile-title">Customer profile</h2>
+  @if (profile.isLoading()) { <p role="status">Loading profile…</p> }
+  @else if (profile.error()) {
+    <p role="alert">Could not load your profile.</p><button type="button" (click)="profile.reload()">Retry profile</button>
+  } @else if (profile.hasValue()) {
+    @let item = profile.value();
+    <p>{{ item.emailVerifiedAt ? 'Email verified' : 'Email not yet verified' }}</p>
+    <p>Contact number: {{ item.contactNumber || 'Not provided' }}</p>
+    <div class="account-actions">
+      <button type="button" [disabled]="pending()" (click)="editProfile(item)">Edit profile</button>
+      <button type="button" class="secondary" [disabled]="pending()" (click)="editPassword()">Change password</button>
+    </div>
+  }
+</section>
+
+<section class="account-section" aria-labelledby="addresses-title">
+  <h2 id="addresses-title">Delivery addresses</h2>
+  <button type="button" [disabled]="pending()" (click)="editAddress(null)">Add address</button>
+  @if (addresses.isLoading()) { <p role="status">Loading addresses…</p> }
+  @else if (addresses.error()) {
+    <p role="alert">Could not load your addresses.</p><button type="button" (click)="addresses.reload()">Retry addresses</button>
+  } @else if (addresses.hasValue()) {
+    @for (address of addresses.value(); track address.id) {
+      <article class="account-section">
+        <h3>{{ address.label }} @if (address.isDefault) { <small>· Default</small> }</h3>
+        <p>{{ address.recipientName }} · {{ address.contactNumber }}<br>
+          {{ address.line1 }} @if (address.line2) { <br>{{ address.line2 }} }
+          @if (address.landmark) { <br>{{ address.landmark }} }
+          <br>{{ address.locality }}, {{ address.district }}, {{ address.state }} {{ address.pinCode }}</p>
+        <div class="account-actions">
+          <button type="button" [disabled]="pending()" (click)="editAddress(address)">Edit</button>
+          @if (!address.isDefault) {
+            <button type="button" class="secondary" [disabled]="pending()" (click)="makeDefault(address)">Set as default</button>
+          }
+          <button type="button" class="secondary" [disabled]="pending()" (click)="open({ kind: 'remove', address })">Remove</button>
+        </div>
+      </article>
+    } @empty { <p>No delivery addresses saved.</p> }
+  }
+</section>
+@if (notice()) { <p role="status" class="feedback">{{ notice() }}</p> }
+@if (!editor() && error()) { <p role="alert" class="error feedback">{{ error() }}</p> }
+@if (!editor() && pending()) { <p role="status">Saving…</p> }
+
+<dialog [appModal]="!!editor()" [modalBusy]="pending()" (dismissed)="close()" aria-labelledby="customer-editor">
+  @if (editor(); as selected) {
+    <h2 id="customer-editor">
+      @switch (selected.kind) {
+        @case ('profile') { Edit profile }
+        @case ('password') { Change password }
+        @case ('address') { {{ selected.address ? 'Edit delivery address' : 'Add delivery address' }} }
+        @case ('remove') { Remove {{ selected.address.label }}? }
+      }
+    </h2>
+    @if (error()) { <p role="alert" class="error feedback">{{ error() }}</p> }
+    @if (selected.kind === 'profile') {
+      <form [formGroup]="profileForm" (ngSubmit)="saveProfile($event)" novalidate>
+        <fieldset class="account-fields" [disabled]="pending()">
+          <app-field fieldId="profile-name" label="Name" [control]="profileForm.controls.name" [required]="true"
+            [messages]="{ name: 'Enter a name of up to 200 characters.' }">
+            <input autocomplete="name" formControlName="name" required autofocus>
+          </app-field>
+          <app-field fieldId="profile-phone" label="Contact number" [control]="profileForm.controls.contactNumber"
+            hint="Optional. Use a 10-digit Indian mobile number." [messages]="{ mobile: 'Enter a valid 10-digit Indian mobile number.' }">
+            <input type="tel" autocomplete="tel-national" formControlName="contactNumber">
+          </app-field>
+          <button type="submit">{{ pending() ? 'Saving…' : 'Save profile' }}</button>
+        </fieldset>
+      </form>
+    } @else if (selected.kind === 'password') {
+      <p>Changing your password signs you out on all devices.</p>
+      <form [formGroup]="passwordForm" (ngSubmit)="savePassword($event)" novalidate>
+        <fieldset class="account-fields" [disabled]="pending()">
+          <app-field fieldId="current-password" label="Current password" [control]="passwordForm.controls.currentPassword"
+            [required]="true" [messages]="{ password: 'Enter your current password (up to 128 characters).' }">
+            <input type="password" autocomplete="current-password" formControlName="currentPassword" required autofocus>
+          </app-field>
+          <app-field fieldId="new-password" label="New password" [control]="passwordForm.controls.newPassword"
+            [required]="true" [messages]="{ password: 'Use 15–128 characters.' }" hint="Use 15–128 characters.">
+            <input type="password" autocomplete="new-password" formControlName="newPassword" required
+              (input)="passwordForm.controls.confirmation.updateValueAndValidity()">
+          </app-field>
+          <app-field fieldId="confirm-password" label="Confirm password" [control]="passwordForm.controls.confirmation"
+            [required]="true" [messages]="{ mismatch: 'Enter the same password again.' }">
+            <input type="password" autocomplete="new-password" formControlName="confirmation" required>
+          </app-field>
+          <button type="submit">{{ pending() ? 'Saving…' : 'Change password' }}</button>
+        </fieldset>
+      </form>
+    } @else if (selected.kind === 'address') {
+      <form [formGroup]="addressForm" (ngSubmit)="saveAddress($event, selected.address)" novalidate>
+        <fieldset class="account-fields" [disabled]="pending()">
+          @for (field of addressFields; track field.key) {
+            <app-field [fieldId]="'address-' + field.key" [label]="field.label" [control]="addressForm.controls[field.key]"
+                [hint]="field.hint ?? ''" [required]="field.required"
+                [messages]="{ maxlength: 'Use at most ' + field.max + ' characters.', mobile: 'Enter a valid 10-digit Indian mobile number.',
+                  pattern: field.key === 'pinCode' ? 'Enter a valid six-digit PIN code.' : 'Enter a value.',
+                  name: 'Enter a name of up to 200 characters.' }">
+              <input [formControlName]="field.key" [required]="field.required" [maxlength]="field.max"
+                [attr.inputmode]="field.numeric ? 'numeric' : null" [attr.autofocus]="field.key === 'label' ? '' : null">
+            </app-field>
+          }
+          <button type="submit">{{ pending() ? 'Saving…' : 'Save address' }}</button>
+        </fieldset>
+      </form>
+    } @else if (selected.kind === 'remove') {
+      <p>This removes the address from your account.</p>
+      <button type="button" [disabled]="pending()" (click)="removeAddress(selected.address)">
+        {{ pending() ? 'Removing…' : 'Remove address' }}
+      </button>
+    }
+    <button type="button" class="secondary" [disabled]="pending()" (click)="close()">Cancel</button>
+  }
+</dialog>

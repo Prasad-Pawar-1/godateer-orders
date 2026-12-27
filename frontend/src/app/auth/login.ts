@@ -22,6 +22,7 @@ export class Login {
   private readonly sessionRestoreFailure: unknown =
     this.router.currentNavigation()?.extras.state?.['sessionRestoreFailure'];
   protected readonly pending = signal(false);
+  protected readonly passwordChanged = this.router.currentNavigation()?.extras.state?.['passwordChanged'] === true;
   protected readonly errorMessage = signal(this.sessionRestoreFailure === 'changed'
     ? 'The browser session changed in another tab. Sign in to continue.'
     : this.sessionRestoreFailure === 'csrf'

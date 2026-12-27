@@ -8,7 +8,7 @@ export const adminGuard: CanActivateFn = (route) => {
   const auth = inject(AuthService);
   const router = inject(Router);
   const recovery = (reason: 'denied' | 'unavailable') =>
-    new RedirectCommand(router.parseUrl('/admin-access'), { state: { reason, ownerOnly: route.data['ownerOnly'] === true } });
+    new RedirectCommand(router.parseUrl('/admin-access'), { state: { reason, adminRoute: route.routeConfig?.path } });
   const session: Observable<unknown> = auth.accessToken() ? of(undefined) : auth.refresh();
   return session.pipe(
     switchMap(() => auth.getProfile()),

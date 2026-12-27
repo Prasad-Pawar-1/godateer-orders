@@ -2,6 +2,7 @@ package com.godateer.godateer_orders.customer;
 
 import java.time.Duration;
 import java.util.concurrent.Semaphore;
+import com.godateer.godateer_orders.observability.RequestContext;
 
 import jakarta.validation.Validator;
 import org.slf4j.Logger;
@@ -40,7 +41,7 @@ class VerificationResendRequests {
             return true;
         }
         try {
-            executor.execute(() -> {
+            executor.execute(RequestContext.carry(() -> {
                 try {
                     verification.resend(normalized);
                 } catch (RuntimeException failure) {
@@ -48,7 +49,7 @@ class VerificationResendRequests {
                 } finally {
                     outstanding.release();
                 }
-            });
+            }));
         } catch (RuntimeException failure) {
             outstanding.release();
             LOGGER.warn("Verification resend could not be scheduled");

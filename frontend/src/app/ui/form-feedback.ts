@@ -1,14 +1,14 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { AbstractControl } from '@angular/forms';
 
-const FORM_FIELDS = 'input[formControlName], select[formControlName], textarea[formControlName]';
+const FORM_FIELDS = ':is(input, select, textarea):is([formControlName], [data-form-control])';
 
 export function validateForm(form: AbstractControl, element: EventTarget | null): boolean {
   if (form.valid) return true;
   form.markAllAsTouched();
   if (element instanceof HTMLElement) {
     const first = Array.from(element.querySelectorAll<HTMLElement>(FORM_FIELDS)).find(field => {
-      const name = field.getAttribute('formControlName');
+      const name = field.dataset['formControl'] ?? field.getAttribute('formControlName');
       return name && form.get(name)?.invalid;
     });
     focusField(first);

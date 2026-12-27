@@ -117,3 +117,16 @@ dialog {
 
 dialog::backdrop { background: rgb(25 56 45 / 60%); }
 dialog h2 { margin-block-start: 0; }
+
+.account-section {
+  margin-block: 1rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.account-fields { display: grid; gap: 0.75rem; border: 0; margin: 0; padding: 0; }
+.account-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.account-fields + button, dialog > button.secondary { margin-block-start: 0.5rem; }

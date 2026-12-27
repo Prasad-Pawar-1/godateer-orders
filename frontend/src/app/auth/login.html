@@ -1,6 +1,7 @@
 <main>
   <a routerLink="/" fragment="catalogue">Browse catalogue</a>
   <h1>Sign in</h1>
+  @if (passwordChanged) { <p role="status" class="feedback">Password changed. Sign in with your new password.</p> }
   <form [formGroup]="form" (ngSubmit)="submit($event)" novalidate>
     <fieldset [disabled]="pending()">
       <app-field fieldId="email" label="Email" [control]="form.controls.email" [required]="true"
@@ -27,5 +28,6 @@
     }
   </div>
   <p><a routerLink="/resend-verification">Resend verification email</a></p>
+  <p><a routerLink="/forgot-password">Forgot your password?</a></p>
   <p><a routerLink="/register">Create a customer account</a></p>
 </main>

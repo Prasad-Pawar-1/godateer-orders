@@ -67,6 +67,14 @@ Use a monorepo with independently buildable applications.
 - Preserve existing security controls.
 - Avoid logging sensitive customer information.
 
+## Observability
+
+- Include request traceability, meaningful business and security events, and safe exception handling in every feature's definition of done.
+- Use parameterized logs with correlation IDs and sanitized route templates. Keep credentials, tokens, request and response bodies, and personal data out of logs.
+- Preserve one sanitized stack trace for an unexpected failure. Use concise feedback for expected validation and authorization failures.
+- Consider CPU, memory, database and storage costs. Reuse configured logs, metrics and database audit history, and bound file retention and asynchronous work.
+- Prefer the existing framework and keep observability proportionate to the feature.
+
 ## Testing and Verification
 
 - Test critical business logic and failure scenarios.

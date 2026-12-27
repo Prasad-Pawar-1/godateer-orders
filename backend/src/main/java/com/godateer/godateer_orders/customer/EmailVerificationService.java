@@ -7,6 +7,8 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.regex.Pattern;
+import com.godateer.godateer_orders.observability.BusinessEvents;
+import com.godateer.godateer_orders.observability.RequestContext;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -55,7 +57,7 @@ class EmailVerificationService {
             @Override
             public void afterCommit() {
                 try {
-                    deliveryExecutor.execute(() -> deliver(email, link));
+                    deliveryExecutor.execute(RequestContext.carry(() -> deliver(accountId, email, link)));
                 } catch (RuntimeException failure) {
                     LOGGER.warn("Verification email delivery could not be scheduled after the transaction committed");
                 }
@@ -83,21 +85,25 @@ class EmailVerificationService {
         byte[] tokenHash = hash(token);
         return tokens.findCandidate(tokenHash)
                 .filter(candidate -> passwords.matches(password, candidate.passwordHash()))
-                .map(candidate -> tokens.consumeAndVerify(candidate.accountId(), tokenHash))
+                .map(candidate -> {
+                    boolean activated = tokens.consumeAndVerify(candidate.accountId(), tokenHash);
+                    if (activated) BusinessEvents.committed("customer_activated", "account", candidate.accountId());
+                    return activated;
+                })
                 .orElse(false);
     }
 
-    private void deliver(String email, URI link) {
+    private void deliver(long id, String email, URI link) {
         try {
             VerificationEmailSender mail = sender.getIfAvailable();
             if (mail == null) {
-                LOGGER.warn("Verification email delivery is not configured");
+                LOGGER.warn("verification_delivery_unconfigured account_id={}", id);
                 return;
             }
             mail.send(email, link);
         } catch (RuntimeException failure) {
             // Sender exceptions can contain the recipient or confirmation link.
-            LOGGER.warn("Verification email delivery failed after the transaction committed");
+            LOGGER.warn("verification_delivery_failed account_id={}", id);
         }
     }
 

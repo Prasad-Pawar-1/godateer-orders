@@ -1,0 +1,67 @@
+<main class="admin">
+  <header class="masthead"><a routerLink="/admin" class="brand">Godateer admin dashboard</a></header>
+  <h1>Customers</h1>
+  <form class="panel controls" [formGroup]="filters" (ngSubmit)="search($event)" novalidate>
+    <app-field fieldId="customers-query" label="Search name or email" [control]="filters.controls.query"
+      [messages]="{ maxlength: 'Use up to 254 characters.' }">
+      <input type="search" formControlName="query" maxlength="254">
+    </app-field>
+    <label>Email verification <select formControlName="verification"><option value="">Any</option>
+      <option value="VERIFIED">Verified</option><option value="UNVERIFIED">Unverified</option></select></label>
+    <label>Account status <select formControlName="status"><option value="">Any</option>
+      <option value="ENABLED">Enabled</option><option value="DISABLED">Disabled</option></select></label>
+    <label>Sort by <select formControlName="sort"><option value="registered">Registration date</option>
+      <option value="name">Name</option><option value="email">Email</option><option value="status">Account status</option></select></label>
+    <label>Order <select formControlName="direction"><option value="desc">Descending</option>
+      <option value="asc">Ascending</option></select></label>
+    <button type="submit">Apply filters</button>
+  </form>
+  @if (notice()) { <p role="status" class="feedback">{{ notice() }}</p> }
+  @if (customers.isLoading()) { <p role="status">Loading customers…</p> }
+  @else if (customers.error()) {
+    <p role="alert">Could not load customers.</p>
+    <button type="button" (click)="customers.reload()">Try again</button>
+  } @else if (customers.hasValue()) {
+    @let result = customers.value();
+    <ul class="records">
+      @for (customer of result.items; track customer.id) {
+        <li><div><strong>{{ customer.name }}</strong><br>{{ customer.email }}<br>
+          {{ customer.emailVerifiedAt ? 'Verified' : 'Unverified' }} · {{ customer.enabled ? 'Enabled' : 'Disabled' }}</div>
+          <button type="button" (click)="open(customer.id)">View details</button></li>
+      } @empty { <li>No customers match these filters.</li> }
+    </ul>
+    @if (result.total > result.size || result.page > 0) {
+      <nav class="pagination" aria-label="Customer pages">
+        <button type="button" [disabled]="result.page === 0" (click)="page(result.page - 1)">Previous</button>
+        <span>Page {{ result.page + 1 }}</span>
+        <button type="button" [disabled]="(result.page + 1) * result.size >= result.total" (click)="page(result.page + 1)">Next</button>
+      </nav>
+    }
+  }
+  <dialog [appModal]="selected() !== undefined" [modalBusy]="saving()" (dismissed)="close()" aria-labelledby="customer-details">
+    <h2 id="customer-details">Customer details</h2>
+    @if (detail.isLoading()) { <p role="status">Loading customer…</p> }
+    @else if (detail.error()) { <p role="alert">Could not load this customer.</p>
+      <button type="button" (click)="detail.reload()">Retry details</button>
+    } @else if (detail.hasValue()) {
+      @let item = detail.value();
+      <dl>
+        <dt>Name</dt><dd>{{ item.name }}</dd>
+        <dt>Email</dt><dd>{{ item.email }}</dd>
+        <dt>Registered</dt><dd>{{ item.registeredAt ? (item.registeredAt | date:'mediumDate') : 'Date unavailable' }}</dd>
+        <dt>Email verification</dt><dd>{{ item.emailVerifiedAt ? 'Verified' : 'Unverified' }}</dd>
+        <dt>Account status</dt><dd>{{ item.enabled ? 'Enabled' : 'Disabled' }}</dd>
+      </dl>
+      @if (item.emailVerifiedAt) {
+        @if (confirmation()) {
+          <p>{{ item.enabled ? 'Disable this customer and revoke their sessions?' : 'Enable this customer to sign in again?' }}</p>
+          <button type="button" [disabled]="saving()" (click)="change(item)">{{ saving() ? 'Saving…' : 'Confirm' }}</button>
+        } @else {
+          <button type="button" (click)="confirmation.set(true)">{{ item.enabled ? 'Disable customer' : 'Enable customer' }}</button>
+        }
+      }
+    }
+    @if (error()) { <p role="alert" class="error feedback">{{ error() }}</p> }
+    <button type="button" class="secondary" autofocus [disabled]="saving()" (click)="close()">Close</button>
+  </dialog>
+</main>

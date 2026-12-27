@@ -124,7 +124,7 @@ class AdminAccountService {
         afterCommit(() -> {
             LOG.info("staff_management action={} actor_id={} admin_id={}", action, actor, id);
             try {
-                executor.execute(() -> deliver(id, email, link));
+                executor.execute(com.godateer.godateer_orders.observability.RequestContext.carry(() -> deliver(id, email, link)));
             } catch (RuntimeException failure) {
                 LOG.warn("Administrator invitation could not be scheduled admin_id={}", id);
             }

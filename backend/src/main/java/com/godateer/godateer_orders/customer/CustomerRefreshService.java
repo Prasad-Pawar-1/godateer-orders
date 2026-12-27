@@ -10,6 +10,7 @@ import java.util.Base64;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
+import com.godateer.godateer_orders.observability.BusinessEvents;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -56,6 +57,7 @@ class CustomerRefreshService {
         var family = new CustomerRefreshRepository.Family(
                 UUID.randomUUID(), accountId, Instant.now().plus(lifetime), false);
         sessions.insertFamily(family.id(), family.accountId(), family.expiresAt());
+        BusinessEvents.committed("session_started", "account", accountId);
         return Optional.of(issue(family, account.get()));
     }
 
@@ -72,6 +74,7 @@ class CustomerRefreshService {
         var family = found.get();
         if (sessions.isRotated(hash)) {
             sessions.revoke(family.id());
+            BusinessEvents.committed("refresh_replay_revoked", "account", family.accountId());
             // Returning normally commits the revocation before the controller returns 401.
             return Optional.empty();
         }
@@ -92,7 +95,10 @@ class CustomerRefreshService {
         if (validToken(token)) {
             sessions.lockFamily(hash(token)).ifPresent(family -> {
                 requireExpectedAccount(family, expectedAccount);
-                sessions.revoke(family.id());
+                if (!family.revoked()) {
+                    sessions.revoke(family.id());
+                    BusinessEvents.committed("session_ended", "account", family.accountId());
+                }
             });
         }
     }
