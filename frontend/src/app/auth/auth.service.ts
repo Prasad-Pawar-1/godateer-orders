@@ -1,7 +1,10 @@
 import { DOCUMENT } from '@angular/common';
 import { HttpClient, HttpErrorResponse, HttpXsrfTokenExtractor } from '@angular/common/http';
 import { inject, Injectable, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Router } from '@angular/router';
 import { catchError, defer, finalize, firstValueFrom, from, map, Observable, of, shareReplay, switchMap, tap, throwError } from 'rxjs';
+import { BrowserSession } from './browser-session';
 
 const LOGIN_URL = '/api/auth/login';
 const CSRF_URL = '/api/auth/csrf';
@@ -17,6 +20,7 @@ export interface LoginCredentials {
 
 interface AccessTokenResponse {
   accessToken: string;
+  accountId?: string;
 }
 
 export type AccountRole = 'CUSTOMER' | 'ADMIN' | 'SUPER_ADMIN';
@@ -33,21 +37,54 @@ export class AuthService {
   private readonly http = inject(HttpClient);
   private readonly document = inject(DOCUMENT);
   private readonly xsrf = inject(HttpXsrfTokenExtractor);
+  private readonly browser = inject(BrowserSession);
+  private readonly router = inject(Router);
   private readonly token = signal<string | null>(null);
+  private accountId: string | null = null;
   private csrfReady = false;
   private csrfRequest?: Observable<void>;
   private refreshRequest?: Observable<string>;
   private logoutRequest?: Observable<void>;
-  readonly accessToken = this.token.asReadonly();
+  constructor() {
+    this.browser.changes.pipe(takeUntilDestroyed()).subscribe(() => {
+      const hadSession = this.token() !== null;
+      this.token.set(null);
+      this.accountId = null;
+      if (hadSession || /^\/(account|admin)(?:[/?#]|$)/.test(this.router.url)) {
+        void this.router.navigateByUrl('/login', {
+          replaceUrl: true, state: { sessionRestoreFailure: 'changed' },
+        });
+      }
+    });
+  }
+
+  accessToken(): string | null {
+    this.browser.revision();
+    return this.token();
+  }
+
+  sessionRevision(): number {
+    return this.browser.revision();
+  }
+
+  assertCurrent(revision: number): void {
+    if (this.sessionRevision() !== revision) throw this.changedSession();
+  }
 
   login(credentials: LoginCredentials): Observable<void> {
     return defer(() => this.logoutRequest
       ? throwError(() => new Error('Sign-out is in progress'))
       : this.afterRefresh().pipe(
-        switchMap(() => this.withSessionCookieLock(
-          () => this.authPost<AccessTokenResponse>(LOGIN_URL, credentials),
-        )),
-        map(({ accessToken }) => this.token.set(accessToken)),
+        switchMap(() => this.withSessionCookieLock(() => {
+          const revision = this.sessionRevision();
+          return this.authPost<AccessTokenResponse>(LOGIN_URL, credentials, revision).pipe(
+            map(response => {
+              this.assertCurrent(revision);
+              this.storeAccess(response);
+              this.browser.publishChange();
+            }),
+          );
+        })),
       ));
   }
 
@@ -57,15 +94,30 @@ export class AuthService {
         return throwError(() => new Error('Sign-out is in progress'));
       }
       if (!this.refreshRequest) {
+        const revision = this.sessionRevision();
         const previousToken = this.token();
+        const expected = this.accountId ?? this.browser.accountHint();
+        if (this.accountId === null && !this.browser.canRestore()) {
+          return throwError(() => this.browser.isStale() ? this.changedSession() : new HttpErrorResponse({ status: 401 }));
+        }
         this.refreshRequest = this.withSessionCookieLock(
-          () => this.authPost<AccessTokenResponse>(REFRESH_URL, null),
+          () => {
+            this.assertCurrent(revision);
+            return this.authPost<AccessTokenResponse>(REFRESH_URL, null, revision, expected).pipe(
+              map(response => {
+                this.assertCurrent(revision);
+                this.storeAccess(response, expected);
+                return response.accessToken;
+              }),
+            );
+          },
         ).pipe(
-          map(({ accessToken }) => accessToken),
           tap({
-            next: (token) => this.token.set(token),
             error: (error: unknown) => {
-              if (error instanceof HttpErrorResponse && error.status === 401) {
+              if (this.sessionRevision() !== revision) return;
+              if (error instanceof HttpErrorResponse && error.status === 409) {
+                this.browser.invalidate();
+              } else if (error instanceof HttpErrorResponse && error.status === 401) {
                 this.clearSessionIfCurrent(previousToken);
               }
             },
@@ -80,10 +132,26 @@ export class AuthService {
 
   logout(): Observable<void> {
     return defer(() => {
+      const revision = this.sessionRevision();
+      const expected = this.accountId ?? this.browser.accountHint();
+      if (this.browser.isStale()) return throwError(() => this.changedSession());
       // Keep logout running if its initiating view is destroyed during navigation.
       this.logoutRequest ??= this.afterRefresh().pipe(
-        switchMap(() => this.withSessionCookieLock(() => this.authPost<void>(LOGOUT_URL, null))),
-        tap(() => this.token.set(null)),
+        switchMap(() => this.withSessionCookieLock(() => {
+          this.assertCurrent(revision);
+          return this.authPost<void>(LOGOUT_URL, null, revision, expected).pipe(tap(() => {
+            this.assertCurrent(revision);
+            this.token.set(null);
+            this.accountId = null;
+            this.browser.rememberAccount(null);
+            this.browser.publishChange();
+          }));
+        })),
+        tap({ error: (error: unknown) => {
+          if (this.sessionRevision() === revision && error instanceof HttpErrorResponse && error.status === 409) {
+            this.browser.invalidate();
+          }
+        } }),
         finalize(() => { this.logoutRequest = undefined; }),
         shareReplay({ bufferSize: 1, refCount: false }),
       );
@@ -108,9 +176,13 @@ export class AuthService {
       ?? of(undefined);
   }
 
-  private authPost<T>(url: string, body: LoginCredentials | null): Observable<T> {
+  private authPost<T>(url: string, body: LoginCredentials | null, revision: number,
+      expected: string | null = null): Observable<T> {
     return this.ensureCsrf().pipe(
-      switchMap(() => this.http.post<T>(url, body)),
+      switchMap(() => {
+        this.assertCurrent(revision);
+        return this.http.post<T>(url, body, expected ? { headers: { 'X-Expected-Account': expected } } : {});
+      }),
       tap({
         error: (error: unknown) => {
           if (error instanceof HttpErrorResponse && error.status === 403) {
@@ -121,7 +193,7 @@ export class AuthService {
     );
   }
 
-  private ensureCsrf(): Observable<void> {
+  ensureCsrf(): Observable<void> {
     if (this.csrfReady && this.xsrf.getToken()) {
       return of(undefined);
     }
@@ -138,10 +210,38 @@ export class AuthService {
   }
 
   clearSessionIfCurrent(token: string | null): boolean {
-    if (this.token() !== token) {
+    if (this.accessToken() !== token) {
       return false;
     }
     this.token.set(null);
+    this.accountId = null;
     return true;
+  }
+
+  private storeAccess(response: AccessTokenResponse, expected: string | null = null): void {
+    const id = response.accountId === undefined ? this.tokenSubject(response.accessToken) : response.accountId;
+    if (typeof id !== 'string' || !/^\d+$/.test(id) || (expected !== null && id !== expected)) {
+      throw this.changedSession();
+    }
+    this.accountId = id;
+    this.browser.rememberAccount(id);
+    this.token.set(response.accessToken);
+  }
+
+  private tokenSubject(token: string): unknown {
+    // Older auth responses expose the account ID only as the JWT subject.
+    // Use it as an identity hint. The API still validates the JWT and authorizes requests.
+    try {
+      const segments = token.split('.');
+      if (segments.length !== 3 || !segments.every(segment => /^[\w-]+$/.test(segment))) return null;
+      const claims: { sub?: unknown } | null = JSON.parse(atob(segments[1].replace(/-/g, '+').replace(/_/g, '/')));
+      return claims?.sub;
+    } catch {
+      return null;
+    }
+  }
+
+  private changedSession(): HttpErrorResponse {
+    return new HttpErrorResponse({ status: 409, statusText: 'Browser session changed' });
   }
 }

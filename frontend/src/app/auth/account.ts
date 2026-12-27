@@ -34,6 +34,9 @@ type ProfileState =
               <dd>{{ current.profile.role === 'SUPER_ADMIN' ? 'Super admin' : 'Admin' }}</dd>
             }
           </dl>
+          @if (current.profile.role === 'ADMIN' || current.profile.role === 'SUPER_ADMIN') {
+            <a routerLink="/admin">Admin dashboard</a>
+          }
         }
         @case ('error') {
           <p role="alert" class="error">{{ current.message }}</p>

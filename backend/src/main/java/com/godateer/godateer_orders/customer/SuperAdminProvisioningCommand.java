@@ -46,7 +46,9 @@ class SuperAdminProvisioningCommand implements ApplicationRunner {
             }
             switch (provisioning.provision(name, email, new String(password))) {
                 case CREATED -> console.printf("Initial SUPER_ADMIN created.%n");
-                case INVALID_INPUT -> throw new IllegalStateException("Invalid owner name, staff email or password length");
+                case INVALID_NAME -> throw new IllegalStateException("Enter an owner name of 1–200 characters.");
+                case INVALID_EMAIL -> throw new IllegalStateException("Enter a valid staff email of up to 254 characters.");
+                case INVALID_PASSWORD -> throw new IllegalStateException("Enter a password of 15–128 valid characters.");
                 case ALREADY_EXISTS -> throw new IllegalStateException("A SUPER_ADMIN or an account with that email already exists");
             }
         } finally {

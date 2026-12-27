@@ -27,7 +27,7 @@ class CustomerLoginService {
         this.dummyHash = passwords.encode(UUID.randomUUID().toString());
     }
 
-    LoginResult login(String email, String password) {
+    LoginResult login(String email, String password, String previousToken) {
         String normalizedEmail = CustomerRegistrationService.normalizedEmail(email, validator);
         if (normalizedEmail == null || !CustomerRegistrationService.validPassword(password, 1)) {
             return new LoginResult(Outcome.INVALID_INPUT, null);
@@ -40,7 +40,7 @@ class CustomerLoginService {
             return new LoginResult(Outcome.INVALID_CREDENTIALS, null);
         }
 
-        return sessions.start(account.get().id(), account.get().authVersion())
+        return sessions.start(account.get().id(), account.get().authVersion(), previousToken)
                 .map(tokens -> new LoginResult(Outcome.AUTHENTICATED, tokens))
                 .orElseGet(() -> new LoginResult(Outcome.INVALID_CREDENTIALS, null));
     }

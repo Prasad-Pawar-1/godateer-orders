@@ -68,8 +68,9 @@ Keep auth contracts and relative URLs. Use DTOs and stable IDs, with error respo
 | 1 | `GET /api/auth/me` | Verified, enabled CUSTOMER, ADMIN or SUPER_ADMIN. Returns ID, name, email and the server-authoritative `role`. |
 | 1 | `GET /api/customer/dashboard`, `GET/PATCH /api/customer/profile` | CUSTOMER, derived from the authenticated subject. Profile writes allow name and mobile only. Verification or credential changes get separate flows. |
 | 1 | `GET/POST /api/customer/addresses`, `GET/PATCH/DELETE /api/customer/addresses/{id}`, `PUT /api/customer/addresses/{id}/default` | CUSTOMER and owner. Create returns 201. Default selection is idempotent and atomic. Delete returns 204. |
-| 1, Batch 2 | `POST /api/admin/accounts`, `PATCH /api/admin/accounts/{id}/status` | SUPER_ADMIN only. Staff account creation and disablement operate on ADMIN accounts. |
-| 1 and 4 | `GET /api/admin/dashboard` | ADMIN or SUPER_ADMIN. Sprint 1 can present working navigation and operator identity without metrics. Add measured aggregates in Sprint 4. |
+| 1, Batch 2 | `GET/POST /api/admin/accounts`, `POST /api/admin/accounts/{id}/resend`, `PATCH /api/admin/accounts/{id}/status` | SUPER_ADMIN only. Targets are ADMIN accounts. See [API and manual checks](./ADMIN_MANAGEMENT.md). |
+| 1, Batch 2 | `POST /api/auth/accept-admin-invitation` | Public with CSRF proof. A valid invitation activates the reserved ADMIN account. |
+| 1 and 4 | Angular `/admin` | ADMIN or SUPER_ADMIN. The dashboard shows operator identity and authorized navigation. Add measured aggregates in Sprint 4. |
 | Existing and 2 | `GET /api/products` | Public active catalogue. Add coarse availability without disclosing exact warehouse counts. Preserve the existing array contract. |
 | 2 | `GET/POST /api/admin/products`, `GET/PATCH /api/admin/products/{id}` | ADMIN or SUPER_ADMIN. Filter by active state or query text, update price and activation with conflict detection. |
 | 2 | `GET /api/admin/inventory`, `POST /api/admin/inventory/{sku}/adjustments`, `GET /api/admin/inventory/{sku}/movements` | ADMIN or SUPER_ADMIN. Require a signed delta and reason for adjustment. Return resulting balance and movement identity. |
@@ -103,6 +104,8 @@ Extend `AuthService` to expose a shared session/profile signal, clear it on logo
 4. **Frontend compatibility.** The account model reads the role from `/me` and can show the signed-in staff role while preserving sign-out and session restoration. Role-specific screens, staff account APIs and dashboard navigation belong in Batch 2. [Account](../frontend/src/app/auth/account.ts)
 
 #### Batch 2 — Staff and customer features
+
+Administrator management adds an owner-only account list, invitation, resend and enablement controls. Staff are invited into disabled ADMIN accounts. Acceptance sets the password and activates the account in one transaction. Status changes use the existing authorization-version and refresh-revocation trigger. The Angular staff dashboard and owner-only management page are lazy-loaded. Customer profile and delivery address features remain subsequent work. [Details and manual testing](./ADMIN_MANAGEMENT.md)
 
 1. **Profile/contact and addresses.** Add profile and address changesets separately. Validate names, mobile format and delivery fields server-side, and make mobile verification state explicit. Use the account-row lock for default selection and avoid transferring ownership from DTO input. **Acceptance:** customers update only their own profile, manage only their own addresses, and cannot end with competing defaults under concurrent edits. Existing customers can still sign in without mobile or address. Make mobile mandatory at checkout and let customers save a primary delivery address.
 2. **Navigation and dashboards.** Reuse the Angular session restoration flow and add role-aware guards and accessible responsive navigation. Show name, profile completeness and address summaries for buyers. Expose only working admin entry points and a real signed-in identity. **Acceptance:** reload and sign-out remain functional, direct navigation to wrong-role routes is blocked, and dashboards render meaningful empty and error states.

@@ -1,8 +1,6 @@
 package com.godateer.godateer_orders;
 
 import java.net.URI;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -22,11 +20,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
+import com.godateer.godateer_orders.customer.AdminInvitationSender;
 import com.godateer.godateer_orders.customer.CustomerRegistrationService;
 import com.godateer.godateer_orders.customer.SuperAdminProvisioningService;
 import com.godateer.godateer_orders.customer.VerificationEmailSender;
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.Cookie;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
@@ -65,6 +65,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -86,6 +87,9 @@ class GodateerOrdersApplicationTests {
 	private CapturingSender sender;
 
 	@Autowired
+	private CapturingInvitations invitations;
+
+	@Autowired
 	private TransactionTemplate transactions;
 
 	@Autowired
@@ -102,6 +106,15 @@ class GodateerOrdersApplicationTests {
 	private boolean secureCookies;
 
 	private MockMvc mvc;
+	private String testOwner;
+
+	@AfterEach
+	void removeTestOwner() {
+		if (testOwner != null) {
+			jdbc.sql("DELETE FROM customer_accounts WHERE normalized_email = :email AND role = 'SUPER_ADMIN'")
+					.param("email", testOwner).update();
+		}
+	}
 
 	@Autowired
 	private SuperAdminProvisioningService provisioning;
@@ -176,6 +189,11 @@ class GodateerOrdersApplicationTests {
 	@TestConfiguration(proxyBeanMethods = false)
 	static class MailConfiguration {
 		@Bean
+		CapturingInvitations adminInvitationSender(JdbcClient jdbc) {
+			return new CapturingInvitations(jdbc);
+		}
+
+		@Bean
 		CapturingSender verificationEmailSender(JdbcClient jdbc) {
 			return new CapturingSender(jdbc);
 		}
@@ -183,6 +201,31 @@ class GodateerOrdersApplicationTests {
 		@Bean
 		AuthorizationFixture authorizationFixture() {
 			return new AuthorizationFixture();
+		}
+	}
+
+	static class CapturingInvitations implements AdminInvitationSender {
+		private final JdbcClient jdbc;
+		private final ConcurrentHashMap<String, BlockingQueue<URI>> links = new ConcurrentHashMap<>();
+
+		CapturingInvitations(JdbcClient jdbc) {
+			this.jdbc = jdbc;
+		}
+
+		@Override
+		public void send(String recipient, URI link) {
+			Boolean committed = jdbc.sql("""
+					SELECT EXISTS(SELECT 1 FROM admin_invitations i JOIN customer_accounts a ON a.id = i.account_id
+						WHERE a.email = :email AND a.role = 'ADMIN' AND NOT a.enabled)
+					""").param("email", recipient).query(Boolean.class).single();
+			if (committed) links.computeIfAbsent(recipient, ignored -> new LinkedBlockingQueue<>()).add(link);
+		}
+
+		String awaitToken(String email) throws Exception {
+			URI link = links.computeIfAbsent(email, ignored -> new LinkedBlockingQueue<>()).poll(10, TimeUnit.SECONDS);
+			assertThat(link).as("invitation delivered after commit").isNotNull();
+			assertThat(link.getPath()).isEqualTo("/accept-invitation");
+			return link.getFragment();
 		}
 	}
 
@@ -352,7 +395,11 @@ class GodateerOrdersApplicationTests {
 		assertThat(provisioning.provision("Owner", existing.toUpperCase(Locale.ROOT), PASSWORD))
 				.isEqualTo(SuperAdminProvisioningService.Outcome.ALREADY_EXISTS);
 		assertThat(provisioning.provision("Owner", newEmail(), "too short"))
-				.isEqualTo(SuperAdminProvisioningService.Outcome.INVALID_INPUT);
+				.isEqualTo(SuperAdminProvisioningService.Outcome.INVALID_PASSWORD);
+		assertThat(provisioning.provision(" ", newEmail(), PASSWORD))
+				.isEqualTo(SuperAdminProvisioningService.Outcome.INVALID_NAME);
+		assertThat(provisioning.provision("Owner", "invalid-email", PASSWORD))
+				.isEqualTo(SuperAdminProvisioningService.Outcome.INVALID_EMAIL);
 
 		String first = newEmail();
 		String second = newEmail();
@@ -367,6 +414,7 @@ class GodateerOrdersApplicationTests {
 		}
 		String owner = jdbc.sql("SELECT email FROM customer_accounts WHERE role = 'SUPER_ADMIN'")
 				.query(String.class).single();
+		testOwner = owner;
 		assertThat(owner).isIn(first, second);
 		assertThat(provisioning.provision("Another owner", newEmail(), PASSWORD))
 				.isEqualTo(SuperAdminProvisioningService.Outcome.ALREADY_EXISTS);
@@ -385,8 +433,171 @@ class GodateerOrdersApplicationTests {
 		refresh(rotated).andExpect(status().isUnauthorized());
 	}
 
+	private record Owner(long id, String token) {
+		String authorization() { return "Bearer " + token; }
+	}
+
+	private Owner signInAsOwner() throws Exception {
+		testOwner = newEmail();
+		assertThat(provisioning.provision("Test owner", testOwner, PASSWORD))
+				.isEqualTo(SuperAdminProvisioningService.Outcome.CREATED);
+		long id = jdbc.sql("SELECT id FROM customer_accounts WHERE email = :email")
+				.param("email", testOwner).query(Long.class).single();
+		return new Owner(id, accessToken(login(testOwner, PASSWORD).andExpect(status().isOk()).andReturn()));
+	}
+
+	private long inviteAdmin(Owner owner, String email) throws Exception {
+		var created = staffPost("/api/admin/accounts", owner.authorization(), """
+				{"name":"New staff","email":"%s"}
+				""".formatted(email)).andExpect(status().isCreated()).andReturn();
+		return new JsonMapper().readTree(created.getResponse().getContentAsString()).get("id").asLong();
+	}
+
+	@Test
+	void administratorManagementRejectsUnauthorizedActorsAndOwnerTargets() throws Exception {
+		var owner = signInAsOwner();
+		String path = "/api/admin/accounts";
+		mvc.perform(get(path)).andExpect(status().isUnauthorized());
+		mvc.perform(withCsrf(post(path)).contentType(MediaType.APPLICATION_JSON).content("{}"))
+				.andExpect(status().isUnauthorized());
+		setAdministratorEnabled(owner, owner.id(), false).andExpect(status().isNotFound());
+
+		String email = newEmail();
+		inviteAdmin(owner, email);
+		acceptAdmin(invitations.awaitToken(email)).andExpect(status().isNoContent());
+		String adminToken = accessToken(login(email, PASSWORD).andExpect(status().isOk()).andReturn());
+		bearerGet(path, adminToken).andExpect(status().isForbidden());
+		staffPost(path, "Bearer " + adminToken, "{}").andExpect(status().isForbidden());
+	}
+
+	@Test
+	void administratorInvitationsRejectDuplicatesAndEnforceExpiryCooldownAndReuse() throws Exception {
+		var owner = signInAsOwner();
+		String path = "/api/admin/accounts";
+		String email = newEmail();
+		long id = inviteAdmin(owner, email);
+		String expired = invitations.awaitToken(email);
+		staffPost(path, owner.authorization(), """
+				{"name":"Duplicate","email":"%s"}
+				""".formatted(email.toUpperCase(Locale.ROOT))).andExpect(status().isConflict());
+		mvc.perform(get(path).header("Authorization", owner.authorization()).param("query", email).param("status", "PENDING")
+				.param("size", "1").param("sort", "email").param("direction", "desc"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.total").value(1))
+				.andExpect(jsonPath("$.items[0].id").value(id)).andExpect(jsonPath("$.items[0].status").value("PENDING"));
+		mvc.perform(get(path).header("Authorization", owner.authorization()).param("query", email).param("page", "1")
+				.param("size", "1")).andExpect(status().isOk()).andExpect(jsonPath("$.items").isEmpty());
+		mvc.perform(get(path).header("Authorization", owner.authorization()).param("sort", "password_hash"))
+				.andExpect(status().isBadRequest());
+		login(email, PASSWORD).andExpect(status().isUnauthorized());
+		staffPost(path + "/" + id + "/resend", owner.authorization(), "{}").andExpect(status().isTooManyRequests());
+		jdbc.sql("""
+				UPDATE admin_invitations SET issued_at = clock_timestamp() - INTERVAL '25 hours',
+					expires_at = clock_timestamp() - INTERVAL '1 hour' WHERE account_id = :id
+				""").param("id", id).update();
+		acceptAdmin(expired).andExpect(status().isBadRequest());
+		staffPost(path + "/" + id + "/resend", owner.authorization(), "{}").andExpect(status().isNoContent());
+		String replacement = invitations.awaitToken(email);
+		mvc.perform(post("/api/auth/accept-admin-invitation").contentType(MediaType.APPLICATION_JSON)
+				.header("Authorization", owner.authorization()).content("{}")).andExpect(status().isForbidden());
+		acceptAdmin(replacement).andExpect(status().isNoContent());
+		acceptAdmin(replacement).andExpect(status().isBadRequest());
+	}
+
+	@Test
+	void concurrentInvitationAcceptanceActivatesExactlyOneAccountAndConsumesTheToken() throws Exception {
+		var owner = signInAsOwner();
+		String email = newEmail();
+		long id = inviteAdmin(owner, email);
+		String token = invitations.awaitToken(email);
+		var ready = new CountDownLatch(2);
+		var start = new CountDownLatch(1);
+		java.util.concurrent.Callable<Integer> accept = () -> {
+			ready.countDown();
+			if (!start.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("Acceptance did not start");
+			return acceptAdmin(token).andReturn().getResponse().getStatus();
+		};
+		try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+			var first = executor.submit(accept);
+			var second = executor.submit(accept);
+			assertThat(ready.await(10, TimeUnit.SECONDS)).isTrue();
+			start.countDown();
+			assertThat(List.of(first.get(20, TimeUnit.SECONDS), second.get(20, TimeUnit.SECONDS)))
+					.containsExactlyInAnyOrder(204, 400);
+		}
+		assertThat(jdbc.sql("""
+				SELECT role, enabled, email_verified_at IS NOT NULL AS verified
+				FROM customer_accounts WHERE id = :id
+				""").param("id", id).query().singleRow())
+				.containsEntry("role", "ADMIN").containsEntry("enabled", true).containsEntry("verified", true);
+		assertThat(jdbc.sql("SELECT count(*) FROM admin_invitations WHERE account_id = :id")
+				.param("id", id).query(Long.class).single()).isZero();
+		login(email, PASSWORD).andExpect(status().isOk());
+	}
+
+	@Test
+	void disablingAnAdministratorRevokesTheirSessionAndReenablingAllowsFreshLogin() throws Exception {
+		var owner = signInAsOwner();
+		String email = newEmail();
+		long id = inviteAdmin(owner, email);
+		acceptAdmin(invitations.awaitToken(email)).andExpect(status().isNoContent());
+		var loggedIn = login(email, PASSWORD).andExpect(status().isOk()).andReturn();
+		var adminToken = accessToken(loggedIn);
+		setAdministratorEnabled(owner, id, false).andExpect(status().isNoContent());
+		bearerGet("/api/auth/me", adminToken).andExpect(status().isUnauthorized());
+		refresh(assertRefreshCookie(loggedIn)).andExpect(status().isUnauthorized());
+		login(email, PASSWORD).andExpect(status().isUnauthorized());
+		setAdministratorEnabled(owner, id, true).andExpect(status().isNoContent());
+		login(email, PASSWORD).andExpect(status().isOk());
+	}
+
+	private ResultActions setAdministratorEnabled(Owner owner, long id, boolean enabled) throws Exception {
+		return mvc.perform(withCsrf(patch("/api/admin/accounts/" + id + "/status"))
+				.header("Authorization", owner.authorization()).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"enabled\":" + enabled + "}"));
+	}
+
+
+	private ResultActions staffPost(String path, String authorization, String body) throws Exception {
+		return mvc.perform(withCsrf(post(path)).header("Authorization", authorization)
+				.contentType(MediaType.APPLICATION_JSON).content(body));
+	}
+
+	private ResultActions acceptAdmin(String token) throws Exception {
+		return mvc.perform(withCsrf(post("/api/auth/accept-admin-invitation")).contentType(MediaType.APPLICATION_JSON)
+				.content("""
+						{"token":"%s","password":"%s"}
+						""".formatted(token, PASSWORD)));
+	}
+
 	private ResultActions bearerGet(String url, String token) throws Exception {
 		return mvc.perform(get(url).header("Authorization", "Bearer " + token));
+	}
+
+	@Test
+	void changingBrowserIdentityRevokesThePreviousCookieAndRejectsABoundCrossAccountRefresh() throws Exception {
+		String first = newEmail();
+		String second = newEmail();
+		long firstId = verifiedAccount(first);
+		long secondId = verifiedAccount(second);
+		var firstLogin = login(first, PASSWORD).andExpect(status().isOk()).andReturn();
+		var firstCookie = assertRefreshCookie(firstLogin);
+		login(second, "wrong password", firstCookie).andExpect(status().isUnauthorized());
+		var rotatedFirst = assertRefreshCookie(refresh(firstCookie).andExpect(status().isOk()).andReturn());
+		var secondLogin = login(second, PASSWORD, rotatedFirst).andExpect(status().isOk())
+				.andExpect(jsonPath("$.accountId").value(Long.toString(secondId))).andReturn();
+		var secondCookie = assertRefreshCookie(secondLogin);
+
+		refresh(rotatedFirst).andExpect(status().isUnauthorized());
+		bearerGet("/api/auth/me", accessToken(firstLogin)).andExpect(status().isOk())
+				.andExpect(jsonPath("$.id").value(firstId));
+		for (String operation : List.of("refresh", "logout")) {
+			mvc.perform(withCsrf(post("/api/auth/" + operation)).cookie(secondCookie)
+					.header("X-Expected-Account", Long.toString(firstId)))
+					.andExpect(status().isConflict()).andExpect(header().doesNotExist("Set-Cookie"));
+		}
+		mvc.perform(withCsrf(post("/api/auth/refresh")).cookie(secondCookie)
+				.header("X-Expected-Account", Long.toString(secondId)))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.accountId").value(Long.toString(secondId)));
 	}
 
 	@Test
@@ -590,8 +801,10 @@ class GodateerOrdersApplicationTests {
 		return mvc.perform(withCsrf(post("/api/auth/refresh")).cookie(token));
 	}
 
-	private ResultActions login(String email, String password) throws Exception {
-		return mvc.perform(withCsrf(post("/api/auth/login")).contentType(MediaType.APPLICATION_JSON)
+	private ResultActions login(String email, String password, Cookie... previous) throws Exception {
+		var request = withCsrf(post("/api/auth/login"));
+		if (previous.length > 0) request.cookie(previous);
+		return mvc.perform(request.contentType(MediaType.APPLICATION_JSON)
 				.content("""
 						{"email":"%s","password":"%s"}
 						""".formatted(email, password)));
