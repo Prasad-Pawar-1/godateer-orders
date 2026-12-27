@@ -3,12 +3,14 @@ import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
+import { Field } from '../ui/field';
+import { validateForm } from '../ui/form-feedback';
 import { validEmail, validPassword } from './auth-validation';
 import { AuthService } from './auth.service';
 
 @Component({
   selector: 'app-login',
-  imports: [ReactiveFormsModule, RouterLink],
+  imports: [ReactiveFormsModule, RouterLink, Field],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './login.html',
   styleUrl: './auth-form.scss',
@@ -33,12 +35,11 @@ export class Login {
       validPassword(value, 1) ? null : { password: true }],
   });
 
-  protected submit(): void {
+  protected submit(event: Event): void {
     if (this.pending()) {
       return;
     }
-    if (this.form.invalid) {
-      this.form.markAllAsTouched();
+    if (!validateForm(this.form, event.target)) {
       this.errorMessage.set('Check your email and password.');
       return;
     }

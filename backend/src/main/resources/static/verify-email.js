@@ -5,6 +5,20 @@ const form = document.getElementById('verification-form');
 const password = document.getElementById('password');
 const button = form.querySelector('button');
 const status = document.getElementById('status');
+const error = document.getElementById('password-error');
+
+function validatePassword() {
+  const length = [...password.value].length;
+  error.textContent = length === 0 ? '* Enter your signup password.'
+    : length < 15 || length > 128 ? '* Use 15–128 characters.' : '';
+  password.setAttribute('aria-invalid', String(!!error.textContent));
+  if (error.textContent) password.setAttribute('aria-describedby', error.id);
+  else password.removeAttribute('aria-describedby');
+  return !error.textContent;
+}
+
+password.addEventListener('blur', () => { if (!button.disabled) validatePassword(); });
+password.addEventListener('input', () => { if (error.textContent) validatePassword(); });
 
 if (/^[A-Za-z0-9_-]{43}$/.test(token)) {
   form.hidden = false;
@@ -14,6 +28,12 @@ if (/^[A-Za-z0-9_-]{43}$/.test(token)) {
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
+  if (button.disabled) return;
+  if (!validatePassword()) {
+    password.focus();
+    password.scrollIntoView({ block: 'nearest' });
+    return;
+  }
   button.disabled = true;
   status.textContent = 'Verifying…';
   try {

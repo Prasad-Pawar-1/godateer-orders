@@ -1,11 +1,14 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
-import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
+import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { BehaviorSubject, catchError, map, Observable, of, startWith, switchMap } from 'rxjs';
 import { validEmail, validName } from '../auth/auth-validation';
 import { AdminApi, Administrator, AdminPage, AdminQuery } from './admin-api';
+import { Field } from '../ui/field';
+import { problemDetail, setFieldError, validateForm } from '../ui/form-feedback';
+import { Modal } from '../ui/modal';
 
 type Results =
   | { kind: 'loading' | 'error' }
@@ -13,7 +16,7 @@ type Results =
 
 @Component({
   selector: 'app-admin-accounts',
-  imports: [ReactiveFormsModule, RouterLink],
+  imports: [ReactiveFormsModule, RouterLink, Field, Modal],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './admin-accounts.html',
   styleUrl: './admin.scss',
@@ -26,12 +29,15 @@ export class AdminAccounts {
     query: '', status: '', sort: 'name', direction: 'asc', page: 0, size: 20,
   });
   protected readonly filters = this.forms.group({
-    query: '',
+    query: ['', Validators.maxLength(254)],
     status: this.forms.control<AdminQuery['status']>(''),
     sort: this.forms.control<AdminQuery['sort']>('name'),
     direction: this.forms.control<AdminQuery['direction']>('asc'),
   });
-  protected readonly invitation = this.forms.group({ name: '', email: '' });
+  protected readonly invitation = this.forms.group({
+    name: ['', [Validators.required, ({ value }: { value: string }) => validName(value) ? null : { name: true }]],
+    email: ['', [Validators.required, ({ value }: { value: string }) => validEmail(value) ? null : { email: true }]],
+  });
   protected readonly confirmation = signal<Administrator | null>(null);
   protected readonly pending = signal(false);
   protected readonly feedback = signal<{ message: string; error: boolean } | null>(null);
@@ -41,7 +47,8 @@ export class AdminAccounts {
     catchError(() => of<Results>({ kind: 'error' })),
   ))), { requireSync: true });
 
-  protected filter(): void {
+  protected filter(event?: Event): void {
+    if (event && !validateForm(this.filters, event.target)) return;
     this.query.next({ ...this.query.value, ...this.filters.getRawValue(), page: 0 });
   }
 
@@ -49,14 +56,15 @@ export class AdminAccounts {
     this.query.next({ ...this.query.value, page });
   }
 
-  protected invite(): void {
+  protected invite(event: Event): void {
     if (this.pending()) return;
-    const { name, email } = this.invitation.getRawValue();
-    if (!validName(name) || !validEmail(email)) {
-      this.feedback.set({ error: true, message: 'Enter a valid name and email.' });
-      return;
-    }
-    this.run(this.api.invite({ name, email }), 'Invitation queued for delivery.', () => this.invitation.reset());
+    if (!validateForm(this.invitation, event.target)) return;
+    this.run(this.api.invite(this.invitation.getRawValue()), 'Invitation queued for delivery.', () => this.invitation.reset(),
+      failure => {
+        if (problemDetail(failure) !== 'An account already uses that email.') return false;
+        setFieldError(this.invitation.controls.email, 'An account already uses this email.', event.target, 'invite-email');
+        return true;
+      });
   }
 
   protected resend(id: number): void {
@@ -71,7 +79,8 @@ export class AdminAccounts {
       () => this.confirmation.set(null));
   }
 
-  private run(request: Observable<unknown>, message: string, success?: () => void): void {
+  private run(request: Observable<unknown>, message: string, success?: () => void,
+      fieldFailure?: (failure: unknown) => boolean): void {
     if (this.pending()) return;
     this.pending.set(true);
     this.feedback.set(null);
@@ -84,6 +93,7 @@ export class AdminAccounts {
       },
       error: (failure: unknown) => {
         this.pending.set(false);
+        if (fieldFailure?.(failure)) return;
         const status = failure instanceof HttpErrorResponse ? failure.status : 0;
         const detail = status === 429 ? 'Wait five minutes before resending this invitation.'
           : status === 409 ? 'This conflicts with an existing account or its current status. Refresh the list and check the email.'

@@ -59,11 +59,11 @@ describe('Home', () => {
     http.expectOne('/actuator/health').flush({ status: 'UP' });
     http.expectOne({ method: 'GET', url: '/api/products' }).flush([
       { id: 1, sku: 'GOD-OYS-FRESH-200', slug: 'oyster-mushrooms-200g', name: 'Fresh Oyster Mushrooms',
-        description: 'Cook in a stir-fry.', packWeightGrams: 200, pricePaise: 5900 },
+        description: 'Cook in a stir-fry.', packWeightGrams: 200, pricePaise: 5900, inStock: true },
       { id: 2, sku: 'GOD-OYS-DRIED-050', slug: 'dried-oyster-mushrooms-50g', name: 'Dried Oyster Mushrooms',
-        description: 'Soak first.', packWeightGrams: 50, pricePaise: 13900 },
+        description: 'Soak first.', packWeightGrams: 50, pricePaise: 13900, inStock: false },
       { id: 3, sku: 'GOD-OYS-POWDER-050', slug: 'oyster-mushroom-powder-50g', name: 'Oyster Mushroom Powder',
-        description: 'Stir into a sauce.', packWeightGrams: 50, pricePaise: 14900 },
+        description: 'Stir into a sauce.', packWeightGrams: 50, pricePaise: 14900, inStock: true },
     ]);
     fixture.detectChanges();
 
@@ -72,8 +72,10 @@ describe('Home', () => {
     expect(cards[0].textContent).toContain('Fresh Oyster Mushrooms');
     expect(cards[0].textContent).toContain('200 g');
     expect(cards[0].textContent).toContain('₹59');
+    expect(cards[0].textContent).toContain('In stock');
     expect(cards[1].textContent).toContain('50 g');
     expect(cards[1].textContent).toContain('₹139');
+    expect(cards[1].textContent).toContain('Out of stock');
     expect(cards[2].textContent).toContain('₹149');
     expect(cards[2].textContent).toContain('Stir into a sauce.');
     expect(Array.from(page.querySelectorAll('article img'), (img) => img.getAttribute('src'))).toEqual([

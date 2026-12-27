@@ -1,0 +1,148 @@
+<main class="admin">
+  <header class="masthead">
+    <a class="brand" routerLink="/">Godateer <span lang="mr">गोदातीर</span></a>
+    <nav aria-label="Administrator navigation"><a routerLink="/admin">Admin dashboard</a></nav>
+  </header>
+  <h1>Products and inventory</h1>
+
+  <form class="panel inventory-grid" [formGroup]="filters" (ngSubmit)="search($event)" novalidate>
+    <app-field fieldId="product-search" label="Search name or SKU" [control]="filters.controls.query"
+      [messages]="{ maxlength: 'Use up to 200 characters.' }">
+      <input type="search" formControlName="query" maxlength="200">
+    </app-field>
+    <label>Status <select formControlName="status"><option value="">All</option><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option></select></label>
+    <label>Sort by <select formControlName="sort"><option value="name">Name</option><option value="sku">SKU</option>
+      <option value="price">Price</option><option value="stock">Stock</option><option value="updated">Last updated</option></select></label>
+    <label>Direction <select formControlName="direction"><option value="asc">Ascending</option><option value="desc">Descending</option></select></label>
+    <button type="submit">Apply filters</button>
+  </form>
+
+  <button type="button" [disabled]="pending()" (click)="edit(null)">Create product</button>
+  @if (!stock() && notice()) { <p role="status" class="feedback">{{ notice() }}</p> }
+
+  <dialog [appModal]="!!editor()" [modalBusy]="pending()" (dismissed)="editor.set(null)" aria-labelledby="product-editor-title">
+    @if (editor(); as selection) {
+    <form class="inventory-grid" [formGroup]="productForm" (ngSubmit)="save($event)" novalidate>
+      <h2 id="product-editor-title">{{ selection.item ? 'Edit ' + selection.item.sku : 'New product' }}</h2>
+      @if (error()) { <p role="alert" class="error feedback">{{ error() }}</p> }
+      <fieldset class="inventory-grid" [disabled]="pending()">
+        @if (!selection.item) {
+          <app-field fieldId="product-sku" label="SKU" [control]="productForm.controls.sku" [required]="true"
+            hint="Each pack size needs its own SKU." [messages]="{ pattern: 'Use letters, digits and hyphens.', maxlength: 'Use up to 80 characters.' }">
+            <input formControlName="sku" maxlength="80" required autofocus>
+          </app-field>
+        }
+        <app-field fieldId="product-name" label="Name" [control]="productForm.controls.name" [required]="true"
+          [messages]="{ pattern: 'Enter a name.', maxlength: 'Use up to 200 characters.' }">
+          <input formControlName="name" required maxlength="200" [attr.autofocus]="selection.item ? '' : null">
+        </app-field>
+        <app-field fieldId="product-description" label="Description" [control]="productForm.controls.description" [required]="true"
+          [messages]="{ pattern: 'Enter a description.', maxlength: 'Use up to 2,000 characters.' }">
+          <textarea formControlName="description" required maxlength="2000" rows="3"></textarea>
+        </app-field>
+        @if (selection.item; as product) {
+          <div class="form-field">
+            <label for="product-weight">Pack weight (grams)</label>
+            <input id="product-weight" [value]="product.packWeightGrams" readonly aria-describedby="product-weight-note">
+            <small id="product-weight-note">Pack weight is fixed for this SKU. Create a new SKU for a different pack size.</small>
+          </div>
+        } @else {
+          <app-field fieldId="product-weight" label="Pack weight (grams)" [control]="productForm.controls.packWeightGrams"
+            [required]="true" [messages]="{ min: 'Enter at least 1 gram.', max: 'Pack weight is too large.', pattern: 'Enter whole grams.' }">
+            <input type="number" formControlName="packWeightGrams" min="1" step="1" required>
+          </app-field>
+        }
+        <app-field fieldId="product-price" label="Price (₹)" [control]="productForm.controls.price" [required]="true"
+          [messages]="{ min: 'Enter at least ₹0.01.', max: 'Price exceeds the supported range.', pattern: 'Use up to two decimal places.' }">
+          <input type="number" formControlName="price" min="0.01" step="0.01" required>
+        </app-field>
+        @if (selection.item) { <label><input type="checkbox" formControlName="active"> Active in the catalogue</label> }
+        @else { <p>New products start inactive with zero packets.</p> }
+        <div class="actions"><button type="submit">{{ pending() ? 'Saving…' : 'Save product' }}</button>
+          <button type="button" class="secondary" (click)="editor.set(null); error.set('')">Cancel</button></div>
+      </fieldset>
+    </form>
+    }
+  </dialog>
+
+  <dialog [appModal]="!!stock()" [modalBusy]="pending()" (dismissed)="stock.set(null)" aria-labelledby="stock-title">
+    @if (stock(); as item) {
+    <section class="inventory-grid">
+      <header class="masthead">
+        <h2 id="stock-title">Inventory for {{ item.sku }}</h2>
+        <button type="button" class="secondary" [disabled]="pending()" (click)="stock.set(null)">Close inventory</button>
+      </header>
+      <p>{{ item.stockQuantity }} sellable packets</p>
+      @if (error()) { <p role="alert" class="error feedback">{{ error() }}</p> }
+      @if (notice()) { <p role="status" class="feedback">{{ notice() }}</p> }
+      @if (confirmation(); as draft) {
+        <p>Confirm {{ draft.type === 'ADJUST' ? 'setting stock to' : draft.type === 'ADD' ? 'adding' : 'reducing stock by' }}
+          {{ draft.quantity }} packets. Reason: {{ draft.reason }}</p>
+        <div class="actions">
+          <button type="button" data-confirm-movement [disabled]="pending()" (click)="applyAdjustment()">{{ pending() ? 'Recording…' : 'Confirm movement' }}</button>
+          <button type="button" class="secondary" [disabled]="pending()" (click)="confirmation.set(null)">Back to adjustment</button>
+        </div>
+      } @else {
+        <form class="inventory-grid" [formGroup]="stockForm" (ngSubmit)="reviewAdjustment($event)" novalidate>
+          <app-field fieldId="stock-type" label="Movement" [control]="stockForm.controls.type" [required]="true">
+            <select formControlName="type" required (change)="stockForm.controls.quantity.updateValueAndValidity()">
+              <option value="ADD">Add packets</option><option value="REDUCE">Reduce packets</option>
+              <option value="ADJUST">Set counted balance</option>
+            </select>
+          </app-field>
+          <app-field fieldId="stock-quantity" label="Packets" [control]="stockForm.controls.quantity" [required]="true"
+            [messages]="{ min: 'Enter zero or more packets.', max: 'Packet quantity is too large.',
+              pattern: 'Enter a whole packet quantity.', positive: 'Enter at least one packet.' }">
+            <input type="number" formControlName="quantity" min="0" step="1" required>
+          </app-field>
+          <app-field fieldId="stock-reason" label="Reason" [control]="stockForm.controls.reason" [required]="true"
+            [messages]="{ pattern: 'Enter a reason for the adjustment.', maxlength: 'Use up to 500 characters.' }">
+            <textarea formControlName="reason" maxlength="500" required rows="2"></textarea>
+          </app-field>
+          <div class="actions"><button type="submit">Review adjustment</button></div>
+        </form>
+      }
+      <h3>Movement history</h3>
+      @if (history.isLoading()) { <p role="status">Loading movements…</p> }
+      @else if (history.error()) {
+        <p role="alert">Could not load movements.</p><button type="button" (click)="history.reload()">Retry history</button>
+      } @else if (history.hasValue()) {
+        @let result = history.value();
+        <ul class="inventory-list">
+          @for (movement of result.items; track movement.id) {
+            <li>{{ movement.movementType }} {{ movement.quantityChange }} · {{ movement.previousQuantity }} → {{ movement.resultingQuantity }}
+              <br>{{ movement.reason }} · Account {{ movement.actorId }} · {{ movement.createdAt | date:'medium' }}</li>
+          } @empty { <li>No stock movements yet.</li> }
+        </ul>
+        @if (result.total > result.size || result.page > 0) {
+          <div class="actions"><button type="button" [disabled]="result.page === 0" (click)="historyPage.set(result.page - 1)">Previous movements</button>
+            <span>Page {{ result.page + 1 }}</span>
+            <button type="button" [disabled]="(result.page + 1) * result.size >= result.total" (click)="historyPage.set(result.page + 1)">Next movements</button></div>
+        }
+      }
+    </section>
+    }
+  </dialog>
+
+  @if (products.isLoading()) { <p role="status">Loading products…</p> }
+  @else if (products.error()) {
+    <p role="alert">Could not load products.</p><button type="button" (click)="products.reload()">Retry products</button>
+  } @else if (products.hasValue()) {
+    @let result = products.value();
+    <ul class="inventory-list">
+      @for (item of result.items; track item.id) {
+        <li class="panel">
+          <strong>{{ item.name }}</strong> · {{ item.sku }} · {{ item.packWeightGrams }} g
+          <p>{{ item.pricePaise / 100 | currency:'INR' }} · {{ item.active ? 'Active' : 'Inactive' }} · {{ item.stockQuantity }} packets</p>
+          <div class="actions"><button type="button" [disabled]="pending()" (click)="edit(item)">Edit product</button>
+            <button type="button" [disabled]="pending()" (click)="openStock(item)">Manage stock</button></div>
+        </li>
+      } @empty { <li>No products match these filters.</li> }
+    </ul>
+    @if (result.total > result.size || result.page > 0) {
+      <div class="actions"><button type="button" [disabled]="result.page === 0" (click)="changePage(result.page - 1)">Previous products</button>
+        <span>Page {{ result.page + 1 }}</span>
+        <button type="button" [disabled]="(result.page + 1) * result.size >= result.total" (click)="changePage(result.page + 1)">Next products</button></div>
+    }
+  }
+</main>

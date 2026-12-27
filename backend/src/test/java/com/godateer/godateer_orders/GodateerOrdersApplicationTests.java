@@ -67,6 +67,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 @SpringBootTest
@@ -127,7 +128,7 @@ class GodateerOrdersApplicationTests {
 				INSERT INTO public.products (sku, slug, name, description, pack_weight_grams, price_paise, active)
 				VALUES ('FIRST-200', 'first-pack', 'First pack', 'First description', 200, 7500, TRUE),
 				       ('HIDDEN-100', 'hidden-pack', 'Hidden pack', 'Hidden description', 100, 10, FALSE),
-				       ('SECOND-400', 'second-pack', 'Second pack', 'Second description', 400, 0, TRUE)
+				       ('SECOND-400', 'second-pack', 'Second pack', 'Second description', 400, 1, TRUE)
 				""").update();
 
 		mvc.perform(get("/api/products"))
@@ -141,7 +142,152 @@ class GodateerOrdersApplicationTests {
 				.andExpect(jsonPath("$[0].packWeightGrams").value(200))
 				.andExpect(jsonPath("$[0].pricePaise").value(7500))
 				.andExpect(jsonPath("$[1].slug").value("second-pack"))
-				.andExpect(jsonPath("$[1].pricePaise").value(0));
+				.andExpect(jsonPath("$[1].pricePaise").value(1))
+				.andExpect(jsonPath("$[1].inStock").value(false));
+	}
+
+	private static final String MANAGED_PRODUCTS = "/api/admin/products";
+	private static final String PACK = """
+			{"sku":"INVENTORY-500","name":"Test packet","description":"Cook before serving",
+			"packWeightGrams":500,"price":89.50}
+			""";
+
+	@Test
+	void inventoryProductPermissionsValidationAndPublicAvailability() throws Exception {
+		var owner = signInAsOwner();
+		String email = newEmail();
+		long customerId = verifiedAccount(email);
+		String customerToken = accessToken(login(email, PASSWORD).andExpect(status().isOk()).andReturn());
+		mvc.perform(get(MANAGED_PRODUCTS)).andExpect(status().isUnauthorized());
+		bearerGet(MANAGED_PRODUCTS, customerToken).andExpect(status().isForbidden());
+		staffPost(MANAGED_PRODUCTS, "Bearer " + customerToken, PACK).andExpect(status().isForbidden());
+		for (String invalid : List.of(PACK.replace("89.50", "0"), PACK.replace("89.50", "1.001"),
+				PACK.replace(":500", ":1.5"))) {
+			staffPost(MANAGED_PRODUCTS, owner.authorization(), invalid).andExpect(status().isBadRequest());
+		}
+		jdbc.sql("UPDATE customer_accounts SET role = 'ADMIN' WHERE id = :id").param("id", customerId).update();
+		String admin = accessToken(login(email, PASSWORD).andExpect(status().isOk()).andReturn());
+		long id = createdProduct("Bearer " + admin);
+		try {
+			bearerGet(MANAGED_PRODUCTS + "?query=inventory&status=INACTIVE&sort=price&size=1", owner.token())
+					.andExpect(status().isOk()).andExpect(jsonPath("$.items[0].id").value(id))
+					.andExpect(jsonPath("$.total").value(1));
+			bearerGet(MANAGED_PRODUCTS + "?sort=unsupported", owner.token()).andExpect(status().isBadRequest());
+			mvc.perform(withCsrf(put(MANAGED_PRODUCTS + "/" + id)).header("Authorization", owner.authorization())
+					.contentType(MediaType.APPLICATION_JSON).content("""
+							{"name":"Test packet","description":"Serve warm","packWeightGrams":500,"price":90.25,"active":true}
+							""")).andExpect(status().isOk());
+			mvc.perform(get("/api/products")).andExpect(status().isOk()).andExpect(jsonPath("$[0].pricePaise").value(9025))
+					.andExpect(jsonPath("$[0].inStock").value(false));
+			stock(id, "Bearer " + admin, """
+					{"type":"ADD","quantity":5,"reason":"New delivery","actorId":-1}
+					""").andExpect(status().isCreated()).andExpect(jsonPath("$.actorId").value(customerId));
+			mvc.perform(get("/api/products")).andExpect(status().isOk()).andExpect(jsonPath("$[0].inStock").value(true));
+			staffPost(MANAGED_PRODUCTS, owner.authorization(), PACK.replace("INVENTORY-500", "inventory-500"))
+					.andExpect(status().isConflict());
+		} finally {
+			deleteTestProduct(id);
+		}
+	}
+
+	@Test
+	void inventoryConcurrentReductionsCannotOversellAndLedgerFailureRollsBack() throws Exception {
+		var owner = signInAsOwner();
+		long id = createdProduct(owner.authorization());
+		try {
+			stock(id, owner.authorization(), """
+					{"type":"ADD","quantity":10,"reason":"Initial count"}
+					""").andExpect(status().isCreated());
+			var start = new CountDownLatch(1);
+			try (var workers = Executors.newFixedThreadPool(2)) {
+				java.util.concurrent.Callable<Integer> reduce = () -> {
+					if (!start.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Stock race did not start");
+					return stock(id, owner.authorization(), """
+							{"type":"REDUCE","quantity":7,"reason":"Damaged packets"}
+							""").andReturn().getResponse().getStatus();
+				};
+				var first = workers.submit(reduce);
+				var second = workers.submit(reduce);
+				start.countDown();
+				assertThat(List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS)))
+						.containsExactlyInAnyOrder(201, 409);
+			}
+			stock(id, owner.authorization(), """
+					{"type":"ADJUST","quantity":1,"expectedQuantity":10,"reason":"Stale count"}
+					""").andExpect(status().isConflict());
+			stock(id, owner.authorization(), """
+					{"type":"ADD","quantity":0.5,"reason":"Invalid count"}
+					""").andExpect(status().isBadRequest());
+			jdbc.sql("ALTER TABLE public.stock_movements ADD CONSTRAINT test_reject_movement CHECK (reason <> 'Rollback probe')").update();
+			try {
+				assertThrows(jakarta.servlet.ServletException.class, () -> stock(id, owner.authorization(), """
+						{"type":"ADD","quantity":2,"reason":"Rollback probe"}
+						"""));
+			} finally {
+				jdbc.sql("ALTER TABLE public.stock_movements DROP CONSTRAINT test_reject_movement").update();
+			}
+			assertThat(jdbc.sql("SELECT stock_quantity FROM public.products WHERE id = :id")
+					.param("id", id).query(Integer.class).single()).isEqualTo(3);
+			bearerGet(MANAGED_PRODUCTS + "/" + id + "/movements?size=1", owner.token())
+					.andExpect(status().isOk()).andExpect(jsonPath("$.total").value(2))
+					.andExpect(jsonPath("$.items[0].previousQuantity").value(10))
+					.andExpect(jsonPath("$.items[0].resultingQuantity").value(3));
+		} finally {
+			deleteTestProduct(id);
+		}
+	}
+
+	@Test
+	void inventoryProductPackWeightCannotChangeAfterCreation() throws Exception {
+		var owner = signInAsOwner();
+		long id = createdProduct(owner.authorization());
+		try {
+			stock(id, owner.authorization(), """
+					{"type":"ADD","quantity":12,"reason":"Opening stock"}
+					""").andExpect(status().isCreated());
+			var product = jdbc.sql("SELECT * FROM public.products WHERE id = :id").param("id", id);
+			var movements = jdbc.sql("SELECT * FROM public.stock_movements WHERE product_id = :id ORDER BY id").param("id", id);
+			var original = product.query().singleRow();
+			var originalMovements = movements.query().listOfRows();
+			String changes = """
+					{"name":"Renamed packet","description":"New directions","price":93.25,"active":true%s}
+					""";
+			String path = MANAGED_PRODUCTS + "/" + id;
+			mvc.perform(withCsrf(put(path)).header("Authorization", owner.authorization())
+					.contentType(MediaType.APPLICATION_JSON).content(changes.formatted(",\"packWeightGrams\":200")))
+					.andExpect(status().isConflict()).andExpect(jsonPath("$.detail", containsString("Pack weight cannot change")));
+			assertThat(product.query().singleRow()).isEqualTo(original);
+			assertThat(movements.query().listOfRows()).isEqualTo(originalMovements);
+
+			for (String weight : List.of("", ",\"packWeightGrams\":500")) {
+				mvc.perform(withCsrf(put(path)).header("Authorization", owner.authorization())
+						.contentType(MediaType.APPLICATION_JSON).content(changes.formatted(weight)))
+						.andExpect(status().isOk()).andExpect(jsonPath("$.packWeightGrams").value(500))
+						.andExpect(jsonPath("$.name").value("Renamed packet"))
+						.andExpect(jsonPath("$.description").value("New directions"))
+						.andExpect(jsonPath("$.pricePaise").value(9325))
+						.andExpect(jsonPath("$.active").value(true))
+						.andExpect(jsonPath("$.stockQuantity").value(12));
+			}
+			assertThat(movements.query().listOfRows()).isEqualTo(originalMovements);
+		} finally {
+			deleteTestProduct(id);
+		}
+	}
+
+	private void deleteTestProduct(long id) {
+		jdbc.sql("DELETE FROM public.stock_movements WHERE product_id = :id").param("id", id).update();
+		jdbc.sql("DELETE FROM public.products WHERE id = :id").param("id", id).update();
+	}
+
+	private long createdProduct(String authorization) throws Exception {
+		var response = staffPost(MANAGED_PRODUCTS, authorization, PACK).andExpect(status().isCreated())
+				.andExpect(jsonPath("$.stockQuantity").value(0)).andExpect(jsonPath("$.active").value(false)).andReturn();
+		return new JsonMapper().readTree(response.getResponse().getContentAsString()).get("id").asLong();
+	}
+
+	private ResultActions stock(long id, String authorization, String body) throws Exception {
+		return staffPost(MANAGED_PRODUCTS + "/" + id + "/adjustments", authorization, body);
 	}
 
 	@Test
@@ -149,7 +295,7 @@ class GodateerOrdersApplicationTests {
 	void localCatalogueFixtureUpdatesAnExistingPackWithoutCreatingDuplicates() throws Exception {
 		long originalId = jdbc.sql("""
 				INSERT INTO public.products (sku, slug, name, description, pack_weight_grams, price_paise, active)
-				VALUES ('GOD-OYS-FRESH-200', 'oyster-mushrooms-200g', 'Old fixture', 'Old description', 200, 7500, TRUE)
+				VALUES ('GOD-OYS-FRESH-200', 'oyster-mushrooms-200g', 'Old fixture', 'Old description', 225, 7500, TRUE)
 				RETURNING id
 				""").query(Long.class).single();
 		String fixture = Files.readString(Path.of("fixtures", "local-catalogue.sql"));
@@ -161,7 +307,7 @@ class GodateerOrdersApplicationTests {
 				.andExpect(jsonPath("$.length()").value(3))
 				.andExpect(jsonPath("$[0].id").value(originalId))
 				.andExpect(jsonPath("$[0].sku").value("GOD-OYS-FRESH-200"))
-				.andExpect(jsonPath("$[0].packWeightGrams").value(200))
+				.andExpect(jsonPath("$[0].packWeightGrams").value(225))
 				.andExpect(jsonPath("$[0].pricePaise").value(5900))
 				.andExpect(jsonPath("$[1].sku").value("GOD-OYS-DRIED-050"))
 				.andExpect(jsonPath("$[1].packWeightGrams").value(50))

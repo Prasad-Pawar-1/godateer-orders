@@ -11,6 +11,12 @@ export const routes: Routes = [
     loadComponent: () => import('./admin/admin-access').then(module => module.AdminAccess),
   },
   {
+    path: 'admin/products',
+    title: 'Manage Products | Godateer Orders',
+    canActivate: [adminGuard],
+    loadComponent: () => import('./admin/admin-products').then(module => module.AdminProducts),
+  },
+  {
     path: 'admin/accounts',
     title: 'Administrators | Godateer Orders',
     canActivate: [adminGuard],

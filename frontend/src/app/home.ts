@@ -6,6 +6,7 @@ import { BehaviorSubject, catchError, map, of, startWith, switchMap } from 'rxjs
 import { CatalogueService, Product } from './catalogue.service';
 import { HealthService } from './health.service';
 import { ProductCard } from './product-card';
+import { AuthService } from './auth/auth.service';
 
 type HealthState =
   | { kind: 'loading' }
@@ -25,6 +26,7 @@ type CatalogueState =
   styleUrl: './app.scss'
 })
 export class Home {
+  protected readonly signedIn = inject(AuthService).signedIn;
   private readonly catalogue = inject(CatalogueService);
   private readonly reloadCatalogue = new BehaviorSubject<void>(undefined);
   protected readonly products = toSignal(this.reloadCatalogue.pipe(

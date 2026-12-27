@@ -13,9 +13,13 @@ export const authInterceptor: HttpInterceptorFn = (request, next) => {
     return next(request);
   }
   const protectedRead = request.method === 'GET' &&
-    [CUSTOMER_PROFILE_URL, '/api/admin/accounts'].includes(url.pathname);
+    ([CUSTOMER_PROFILE_URL, '/api/admin/accounts', '/api/admin/products'].includes(url.pathname) ||
+      /^\/api\/admin\/products\/\d+\/movements$/.test(url.pathname));
   const protectedWrite = (request.method === 'POST' &&
-    (url.pathname === '/api/admin/accounts' || /^\/api\/admin\/accounts\/\d+\/resend$/.test(url.pathname))) ||
+    (['/api/admin/accounts', '/api/admin/products'].includes(url.pathname) ||
+      /^\/api\/admin\/accounts\/\d+\/resend$/.test(url.pathname) ||
+      /^\/api\/admin\/products\/\d+\/adjustments$/.test(url.pathname))) ||
+    (request.method === 'PUT' && /^\/api\/admin\/products\/\d+$/.test(url.pathname)) ||
     (request.method === 'PATCH' && /^\/api\/admin\/accounts\/\d+\/status$/.test(url.pathname));
   if (!protectedRead && !protectedWrite) {
     return next(request);

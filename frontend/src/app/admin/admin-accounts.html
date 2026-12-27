@@ -6,35 +6,46 @@
   <h1>Administrators</h1>
   <section class="panel" aria-labelledby="invite-title">
     <h2 id="invite-title">Invite an administrator</h2>
-    <form [formGroup]="invitation" (ngSubmit)="invite()" class="fields" novalidate>
-      <label for="invite-name">Name</label>
-      <input id="invite-name" formControlName="name" autocomplete="name" required>
-      <label for="invite-email">Email</label>
-      <input id="invite-email" formControlName="email" type="email" autocomplete="email" required>
+    <form [formGroup]="invitation" (ngSubmit)="invite($event)" class="fields" novalidate>
+      <app-field fieldId="invite-name" label="Name" [control]="invitation.controls.name" [required]="true"
+        [messages]="{ name: 'Enter a name of up to 200 characters.' }">
+        <input formControlName="name" autocomplete="name" required>
+      </app-field>
+      <app-field fieldId="invite-email" label="Email" [control]="invitation.controls.email" [required]="true"
+        [messages]="{ email: 'Enter a valid email address.' }">
+        <input type="text" inputmode="email" autocomplete="email" formControlName="email" autocapitalize="none" spellcheck="false" required>
+      </app-field>
       <button type="submit" [disabled]="pending()">Send invitation</button>
     </form>
   </section>
 
   @if (pending()) { <p role="status">Saving…</p> }
-  @if (feedback(); as result) {
+  @if (!confirmation() && feedback(); as result) {
     @if (result.error) { <p role="alert" class="error">{{ result.message }}</p> }
     @else { <p role="status">{{ result.message }}</p> }
   }
-  @if (confirmation(); as account) {
-    <section class="panel" aria-labelledby="confirm-title">
+  <dialog [appModal]="!!confirmation()" [modalBusy]="pending()" (dismissed)="confirmation.set(null)"
+    aria-labelledby="confirm-title">
+    @if (confirmation(); as account) {
       <h2 id="confirm-title">{{ account.status === 'ENABLED' ? 'Disable' : 'Enable' }} {{ account.name }}?</h2>
       @if (account.status === 'ENABLED') { <p>This ends their active sessions.</p> }
+      @if (feedback(); as result) {
+        @if (result.error) { <p role="alert" class="error">{{ result.message }}</p> }
+      }
       <div class="actions">
-        <button type="button" [disabled]="pending()" (click)="confirmStatus()">Confirm</button>
-        <button type="button" [disabled]="pending()" (click)="confirmation.set(null)">Cancel</button>
+        <button type="button" [disabled]="pending()" (click)="confirmStatus()">{{ pending() ? 'Saving…' : 'Confirm' }}</button>
+        <button type="button" class="secondary" autofocus [disabled]="pending()" (click)="confirmation.set(null)">Cancel</button>
       </div>
-    </section>
-  }
+    }
+  </dialog>
 
   <section class="panel" aria-labelledby="accounts-title">
     <h2 id="accounts-title">Administrator accounts</h2>
-    <form [formGroup]="filters" (ngSubmit)="filter()" class="controls">
-      <label>Name or email <input type="search" formControlName="query" maxlength="254"></label>
+    <form [formGroup]="filters" (ngSubmit)="filter($event)" class="controls" novalidate>
+      <app-field fieldId="administrator-search" label="Name or email" [control]="filters.controls.query"
+        [messages]="{ maxlength: 'Use up to 254 characters.' }">
+        <input type="search" formControlName="query" maxlength="254">
+      </app-field>
       <label>Status
         <select formControlName="status">
           <option value="">All statuses</option>
@@ -77,7 +88,7 @@
                 @if (account.status === 'PENDING') {
                   <button type="button" [disabled]="pending()" (click)="resend(account.id)">Resend invitation</button>
                 } @else {
-                  <button type="button" [disabled]="pending()" (click)="confirmation.set(account)">
+                  <button type="button" [disabled]="pending()" (click)="feedback.set(null); confirmation.set(account)">
                     {{ account.status === 'ENABLED' ? 'Disable' : 'Enable' }}
                   </button>
                 }

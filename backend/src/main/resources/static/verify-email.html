@@ -5,14 +5,29 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="referrer" content="no-referrer">
     <title>Verify your email | Godateer Orders</title>
+    <style>
+      body { margin: 0; background: #f7f3e8; color: #21372d; font: 1rem/1.5 system-ui, sans-serif; }
+      main { box-sizing: border-box; max-width: 32rem; margin: auto; padding: clamp(1rem, 5vw, 2.5rem); }
+      h1 { font-family: Georgia, serif; line-height: 1.15; }
+      form:not([hidden]) { display: grid; gap: .5rem; }
+      label { font-weight: 650; }
+      input, button { box-sizing: border-box; min-height: 2.75rem; border: 1px solid #4d5648;
+        border-radius: .65rem; padding: .55rem .75rem; font: inherit; }
+      button { background: #224638; color: white; cursor: pointer; }
+      button:disabled { opacity: .65; cursor: default; }
+      :focus-visible { outline: 2px solid #224638; outline-offset: 3px; }
+      .error { margin: 0; color: #a02028; }
+      [aria-invalid="true"] { border-color: #a02028; }
+    </style>
     <script src="verify-email.js" defer></script>
   </head>
   <body>
     <main>
       <h1>Verify your email</h1>
-      <form id="verification-form" method="post" hidden>
-        <label for="password">Signup password</label>
+      <form id="verification-form" method="post" hidden novalidate>
+        <label for="password">Signup password <span class="error" aria-hidden="true">*</span></label>
         <input id="password" type="password" autocomplete="current-password" required>
+        <p id="password-error" class="error" aria-live="polite"></p>
         <button type="submit">Verify email</button>
       </form>
       <p id="status" role="status"></p>

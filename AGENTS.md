@@ -45,6 +45,10 @@ Use a monorepo with independently buildable applications.
 - Use reusable components and services.
 - Provide loading, error and empty states.
 - Follow responsive design and accessibility practices.
+- Include UI/UX in the definition of done for every feature. Reuse the Godateer design system for typography, colours, spacing and interactive controls.
+- Keep navigation and actions discoverable on mobile and desktop. Verify keyboard access, visible focus and usable layouts for long forms, lists and dialogs.
+- Mark required fields and show specific, accessible field errors after interaction or submission. Focus and scroll to the first invalid field, and map server validation to controls when the response identifies a field.
+- Provide meaningful loading, empty, success and error feedback as part of the feature.
 
 ## Backend Standards
 

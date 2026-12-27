@@ -1,24 +1,17 @@
 <main>
-  <a routerLink="/">Back to home</a>
+  <a routerLink="/" fragment="catalogue">Browse catalogue</a>
   <h1>Sign in</h1>
-  <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
+  <form [formGroup]="form" (ngSubmit)="submit($event)" novalidate>
     <fieldset [disabled]="pending()">
-      <label for="email">Email</label>
-      <input id="email" type="text" inputmode="email" autocomplete="username" formControlName="email"
-        autocapitalize="none" spellcheck="false" required
-        [attr.aria-invalid]="form.controls.email.touched && form.controls.email.invalid"
-        [attr.aria-describedby]="form.controls.email.touched && form.controls.email.invalid ? 'email-error' : null">
-      @if (form.controls.email.touched && form.controls.email.invalid) {
-        <p id="email-error" class="error">Enter a valid email address.</p>
-      }
+      <app-field fieldId="email" label="Email" [control]="form.controls.email" [required]="true"
+        [messages]="{ email: 'Enter a valid email address.' }">
+        <input type="text" inputmode="email" autocomplete="username" formControlName="email" autocapitalize="none" spellcheck="false" required>
+      </app-field>
+      <app-field fieldId="password" label="Password" [control]="form.controls.password" [required]="true"
+        [messages]="{ password: 'Enter your password using up to 128 characters.' }">
+        <input type="password" autocomplete="current-password" formControlName="password" required>
+      </app-field>
 
-      <label for="password">Password</label>
-      <input id="password" type="password" autocomplete="current-password" formControlName="password" required
-        [attr.aria-invalid]="form.controls.password.touched && form.controls.password.invalid"
-        [attr.aria-describedby]="form.controls.password.touched && form.controls.password.invalid ? 'password-error' : null">
-      @if (form.controls.password.touched && form.controls.password.invalid) {
-        <p id="password-error" class="error">Enter your password using up to 128 characters.</p>
-      }
 
       <button type="submit">Sign in</button>
     </fieldset>

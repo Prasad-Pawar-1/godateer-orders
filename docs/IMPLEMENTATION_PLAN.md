@@ -112,6 +112,8 @@ Administrator management adds an owner-only account list, invitation, resend and
 
 ### Sprint 2 — Product and inventory management
 
+The first inventory slice implements staff product management, per-SKU stock movements and public availability. See [Product and inventory management](PRODUCT_INVENTORY.md) for the implemented contracts, manual checks and consistency boundaries.
+
 1. **Staff catalogue.** Extend the product module with creation, editing, price and activation commands. Use optimistic version checks on staff edits and retain stable SKU references. Start inventory balances at zero and keep newly created products inactive until explicitly activated. **Acceptance:** historical identities remain stable, invalid weights/prices and duplicate identifiers fail cleanly, and inactive products disappear from public reads.
 2. **Stock and history.** In one transaction, lock/update the balance and append a movement with actor and reason. Use row locking or a conditional update with affected-row validation. All inventory writes go through this boundary. **Acceptance:** additions and corrections reconcile, simultaneous adjustments cannot make stock negative, and authorized staff can page/filter movements.
 3. **Availability.** Join active catalogue records to balances for a coarse availability state. Treat missing balances as unavailable until initialized. Preserve fixture and packaged product imagery. **Acceptance:** zero stock displays readable unavailability, positive stock changes are reflected, counts remain private, and filtering/sorting are stable.
