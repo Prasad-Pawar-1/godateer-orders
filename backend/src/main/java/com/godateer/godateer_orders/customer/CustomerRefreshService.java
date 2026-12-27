@@ -12,9 +12,11 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 class CustomerRefreshService {
@@ -25,7 +27,7 @@ class CustomerRefreshService {
     private final CustomerAccessTokens accessTokens;
     private final Duration lifetime;
 
-    record SessionTokens(String accessToken, String refreshToken, Instant expiresAt) {
+    record SessionTokens(String accessToken, String refreshToken, Instant expiresAt, long accountId) {
         @Override
         public String toString() {
             return "SessionTokens[redacted]";
@@ -44,12 +46,13 @@ class CustomerRefreshService {
     }
 
     @Transactional
-    Optional<SessionTokens> start(long accountId, long expectedVersion) {
+    Optional<SessionTokens> start(long accountId, long expectedVersion, String previousToken) {
         var account = accounts.lockEnabledVerifiedAccount(accountId)
                 .filter(current -> current.authVersion() == expectedVersion);
         if (account.isEmpty()) {
             return Optional.empty();
         }
+        logout(previousToken, null);
         var family = new CustomerRefreshRepository.Family(
                 UUID.randomUUID(), accountId, Instant.now().plus(lifetime), false);
         sessions.insertFamily(family.id(), family.accountId(), family.expiresAt());
@@ -57,7 +60,7 @@ class CustomerRefreshService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    Optional<SessionTokens> rotate(String token) {
+    Optional<SessionTokens> rotate(String token, String expectedAccount) {
         if (!validToken(token)) {
             return Optional.empty();
         }
@@ -72,6 +75,7 @@ class CustomerRefreshService {
             // Returning normally commits the revocation before the controller returns 401.
             return Optional.empty();
         }
+        requireExpectedAccount(family, expectedAccount);
         if (!family.expiresAt().isAfter(Instant.now())) {
             return Optional.empty();
         }
@@ -84,9 +88,18 @@ class CustomerRefreshService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    void logout(String token) {
+    void logout(String token, String expectedAccount) {
         if (validToken(token)) {
-            sessions.lockFamily(hash(token)).ifPresent(family -> sessions.revoke(family.id()));
+            sessions.lockFamily(hash(token)).ifPresent(family -> {
+                requireExpectedAccount(family, expectedAccount);
+                sessions.revoke(family.id());
+            });
+        }
+    }
+
+    private static void requireExpectedAccount(CustomerRefreshRepository.Family family, String expectedAccount) {
+        if (expectedAccount != null && !Long.toString(family.accountId()).equals(expectedAccount)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "The browser session has changed.");
         }
     }
 
@@ -95,7 +108,7 @@ class CustomerRefreshService {
         random.nextBytes(entropy);
         String token = Base64.getUrlEncoder().withoutPadding().encodeToString(entropy);
         sessions.insertToken(family.id(), hash(token));
-        return new SessionTokens(accessTokens.issue(account), token, family.expiresAt());
+        return new SessionTokens(accessTokens.issue(account), token, family.expiresAt(), account.id());
     }
 
     private static boolean validToken(String token) {

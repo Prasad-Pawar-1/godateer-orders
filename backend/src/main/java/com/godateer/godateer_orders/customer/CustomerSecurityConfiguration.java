@@ -28,6 +28,7 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtIssuerValidator;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.oauth2.jwt.JwtTimestampValidator;
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder;
 import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
@@ -36,6 +37,7 @@ import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.csrf.CookieCsrfTokenRepository;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 
 @Configuration(proxyBeanMethods = false)
 class CustomerSecurityConfiguration {
@@ -56,6 +58,9 @@ class CustomerSecurityConfiguration {
                 return request.getHeader(token.getHeaderName());
             }
         };
+        var invitationAcceptance = PathPatternRequestMatcher.withDefaults()
+                .matcher(HttpMethod.POST, "/api/auth/accept-admin-invitation");
+        var bearerTokens = new DefaultBearerTokenResolver();
 
         return http
                 .csrf(csrf -> csrf.csrfTokenRepository(csrfCookies).csrfTokenRequestHandler(csrfHeader)
@@ -69,6 +74,7 @@ class CustomerSecurityConfiguration {
                                 "/api/auth/resend-verification",
                                 "/verify-email.html", "/verify-email.js",
                                 "/actuator/health", "/actuator/health/**").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/auth/accept-admin-invitation").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/products").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/auth/me").authenticated()
                         .requestMatchers("/api/admin/accounts/**").hasRole("SUPER_ADMIN")
@@ -77,6 +83,7 @@ class CustomerSecurityConfiguration {
                         .anyRequest().denyAll())
                 .exceptionHandling(errors -> errors.authenticationEntryPoint(unauthorized))
                 .oauth2ResourceServer(resource -> resource.authenticationEntryPoint(unauthorized)
+                        .bearerTokenResolver(request -> invitationAcceptance.matches(request) ? null : bearerTokens.resolve(request))
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(token -> {
                             var account = accounts.findEnabledVerifiedAccount(Long.parseLong(token.getSubject()))
                                     .filter(current -> matchesAccountVersion(token.getClaims().get("auth_version"), current))

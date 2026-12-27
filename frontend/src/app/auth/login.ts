@@ -20,7 +20,9 @@ export class Login {
   private readonly sessionRestoreFailure: unknown =
     this.router.currentNavigation()?.extras.state?.['sessionRestoreFailure'];
   protected readonly pending = signal(false);
-  protected readonly errorMessage = signal(this.sessionRestoreFailure === 'csrf'
+  protected readonly errorMessage = signal(this.sessionRestoreFailure === 'changed'
+    ? 'The browser session changed in another tab. Sign in to continue.'
+    : this.sessionRestoreFailure === 'csrf'
     ? 'Your session could not be restored because the security check failed. Try signing in.'
     : this.sessionRestoreFailure === 'unavailable'
       ? 'Your session could not be restored. Try signing in.'
@@ -49,7 +51,9 @@ export class Login {
       },
       error: (error: unknown) => {
         this.pending.set(false);
-        if (error instanceof HttpErrorResponse && error.status === 401) {
+        if (error instanceof HttpErrorResponse && error.status === 409) {
+          this.errorMessage.set('The browser session changed in another tab. Sign in to continue.');
+        } else if (error instanceof HttpErrorResponse && error.status === 401) {
           this.errorMessage.set('Sign-in failed. Check your email and password.');
         } else if (error instanceof HttpErrorResponse && error.status === 400) {
           this.errorMessage.set('Check your email and password.');

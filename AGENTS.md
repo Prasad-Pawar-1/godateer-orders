@@ -104,6 +104,16 @@ Keep the sandbox enabled and preserve system configuration.
 - Push only feature branches. Address review findings on the same feature branch.
 - Require human code review and successful CI before merging. Never automatically merge a pull request.
 
+### Token and Resource Efficiency
+
+- Inspect only files relevant to the current task. Avoid repeated repository-wide analysis and unnecessary refactoring.
+- Reuse existing implementations, workspaces, dependencies, build tools, caches and development infrastructure.
+- Run targeted tests for changed functionality and regression risks. Do not repeat successful tests against unchanged code.
+- Rely on GitHub PR CI for full test suites and production builds unless additional local verification is explicitly justified. Start full-stack browser environments only when necessary.
+- Prefer the D drive for temporary files, caches, generated artifacts and test infrastructure. Inspect existing npm and Maven caches before relocating them. Avoid unnecessary C-drive storage growth, installations and worktrees.
+- Clean up disposable infrastructure after use. Preserve existing databases, security controls, local user files, shared dependencies and unrelated changes.
+- Keep output concise and focus on changes, test results, risks and next actions.
+
 ## Learning Objectives
 
 The project owner is an Angular developer transitioning

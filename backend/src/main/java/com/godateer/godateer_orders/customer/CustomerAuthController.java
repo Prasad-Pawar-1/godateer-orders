@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
@@ -26,6 +27,7 @@ import tools.jackson.databind.JsonNode;
 @RequestMapping("/api/auth")
 class CustomerAuthController {
     private static final String REFRESH_COOKIE = "godateer_refresh";
+    private static final String EXPECTED_ACCOUNT = "X-Expected-Account";
     private static final RegistrationResponse ACCEPTED =
             new RegistrationResponse("If registration can proceed, you will receive a verification email.");
 
@@ -51,8 +53,9 @@ class CustomerAuthController {
     }
 
     @PostMapping("/login")
-    ResponseEntity<?> login(@RequestBody LoginRequest request) {
-        var result = login.login(textValue(request.email()), textValue(request.password()));
+    ResponseEntity<?> login(@RequestBody LoginRequest request,
+            @CookieValue(name = REFRESH_COOKIE, required = false) String previousToken) {
+        var result = login.login(textValue(request.email()), textValue(request.password()), previousToken);
         return switch (result.outcome()) {
             case AUTHENTICATED -> sessionResponse(result.tokens());
             case INVALID_INPUT -> badRequest("Enter a valid email and password.");
@@ -67,14 +70,16 @@ class CustomerAuthController {
     }
 
     @PostMapping("/refresh")
-    ResponseEntity<?> refresh(@CookieValue(name = REFRESH_COOKIE, required = false) String token) {
-        var rotated = sessions.rotate(token);
+    ResponseEntity<?> refresh(@CookieValue(name = REFRESH_COOKIE, required = false) String token,
+            @RequestHeader(name = EXPECTED_ACCOUNT, required = false) String expectedAccount) {
+        var rotated = sessions.rotate(token, expectedAccount);
         return rotated.isPresent() ? sessionResponse(rotated.get()) : unauthorized();
     }
 
     @PostMapping("/logout")
-    ResponseEntity<Void> logout(@CookieValue(name = REFRESH_COOKIE, required = false) String token) {
-        sessions.logout(token);
+    ResponseEntity<Void> logout(@CookieValue(name = REFRESH_COOKIE, required = false) String token,
+            @RequestHeader(name = EXPECTED_ACCOUNT, required = false) String expectedAccount) {
+        sessions.logout(token, expectedAccount);
         return ResponseEntity.noContent().cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.SET_COOKIE, refreshCookie("", 0)).build();
     }
@@ -83,7 +88,7 @@ class CustomerAuthController {
         long maxAge = Math.max(0, Duration.between(Instant.now(), tokens.expiresAt()).toSeconds());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.SET_COOKIE, refreshCookie(tokens.refreshToken(), maxAge))
-                .body(new LoginResponse(tokens.accessToken()));
+                .body(new LoginResponse(tokens.accessToken(), Long.toString(tokens.accountId())));
     }
 
     private String refreshCookie(String value, long maxAge) {
@@ -145,7 +150,7 @@ class CustomerAuthController {
         }
     }
 
-    private record LoginResponse(String accessToken) {
+    private record LoginResponse(String accessToken, String accountId) {
         @Override
         public String toString() {
             return "LoginResponse[redacted]";

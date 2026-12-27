@@ -1,0 +1,90 @@
+.admin {
+  max-inline-size: 72rem;
+  margin-inline: auto;
+  padding: clamp(1rem, 4vw, 3rem);
+  color: var(--forest-deep);
+}
+
+.masthead, .controls, .actions, .pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem;
+}
+
+.masthead {
+  justify-content: space-between;
+  padding-block-end: 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.brand {
+  font-size: 1.3rem;
+  font-weight: 700;
+}
+
+.brand span {
+  margin-inline-start: .4rem;
+}
+
+.panel {
+  margin-block: 1rem;
+  padding: clamp(.9rem, 3vw, 1.5rem);
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  background: #fffaf0;
+}
+
+.controls label, .fields {
+  display: grid;
+  gap: .35rem;
+}
+
+.fields {
+  max-inline-size: 28rem;
+}
+
+input, select, button {
+  min-block-size: 2.75rem;
+  padding: .45rem .65rem;
+  border: 1px solid #65734c;
+  border-radius: .35rem;
+  font: inherit;
+}
+
+button {
+  color: white;
+  background: var(--forest-deep);
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: .65;
+  cursor: default;
+}
+
+.records {
+  display: grid;
+  gap: .85rem;
+  padding: 0;
+  list-style: none;
+}
+
+.records li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: .65rem;
+  padding: .85rem;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 38rem) {
+  .records li {
+    grid-template-columns: 1fr;
+  }
+}
+
+.error {
+  color: #892929;
+}

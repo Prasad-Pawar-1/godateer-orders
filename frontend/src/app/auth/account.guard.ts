@@ -18,8 +18,8 @@ export const accountGuard: CanActivateFn = () => {
       if (error instanceof HttpErrorResponse && error.status === 401) {
         return of(login);
       }
-      const sessionRestoreFailure = error instanceof HttpErrorResponse && error.status === 403
-        ? 'csrf' : 'unavailable';
+      const status = error instanceof HttpErrorResponse ? error.status : 0;
+      const sessionRestoreFailure = status === 409 ? 'changed' : status === 403 ? 'csrf' : 'unavailable';
       return of(new RedirectCommand(login, { state: { sessionRestoreFailure } }));
     }),
   );

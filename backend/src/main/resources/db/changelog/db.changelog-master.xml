@@ -43,4 +43,7 @@
         <sql>CREATE TRIGGER invalidate_account_sessions BEFORE UPDATE OF role, enabled ON public.customer_accounts
             FOR EACH ROW EXECUTE FUNCTION public.invalidate_account_sessions()</sql>
     </changeSet>
+    <changeSet id="create-admin-invitations" author="godateer">
+        <sqlFile path="db/changelog/create-admin-invitations.sql"/>
+    </changeSet>
 </databaseChangeLog>

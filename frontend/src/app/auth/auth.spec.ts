@@ -16,6 +16,9 @@ describe('Customer sign-in', () => {
   let auth: AuthService;
 
   beforeEach(async () => {
+    localStorage.removeItem('godateer:browser-session-change');
+    sessionStorage.removeItem('godateer:tab-session-change');
+    sessionStorage.removeItem('godateer:tab-account-hint');
     document.cookie = 'XSRF-TOKEN=; Max-Age=0; Path=/';
     TestBed.configureTestingModule({
       providers: [
@@ -61,10 +64,29 @@ describe('Customer sign-in', () => {
     return http.expectOne({ method: 'POST', url: '/api/auth/login' });
   }
 
+  function tokenWithSubject(id: string): string {
+    return `e30.${btoa(JSON.stringify({ sub: id })).replace(/=+$/, '')}.signature`;
+  }
+
+  it.each(['CUSTOMER', 'ADMIN', 'SUPER_ADMIN'] as const)(
+    'signs in a %s in a fresh tab when the backend returns only an access token', async (role) => {
+      fillAndSubmit();
+      finishCsrf();
+      const token = tokenWithSubject('42');
+      loginRequest().flush({ accessToken: token });
+      await harness.fixture.whenStable();
+      expect(router.url).toBe('/account');
+      const profile = http.expectOne('/api/auth/me');
+      expect(profile.request.headers.get('Authorization')).toBe(`Bearer ${token}`);
+      profile.flush({ id: 42, name: 'Signed-in account', email: credentials.email, role });
+      expect(sessionStorage.getItem('godateer:tab-account-hint')).toBe('42');
+    },
+  );
+
   async function signIn(): Promise<void> {
     fillAndSubmit();
     finishCsrf();
-    loginRequest().flush({ accessToken: 'test-token' });
+    loginRequest().flush({ accessToken: 'test-token', accountId: '1' });
     await harness.fixture.whenStable();
     harness.detectChanges();
   }
@@ -85,15 +107,28 @@ describe('Customer sign-in', () => {
     expect(refresh.request.headers.get('X-XSRF-TOKEN')).toBe('csrf-proof');
     expect(router.url).toBe('/login');
     http.expectNone('/api/auth/me');
-    refresh.flush({ accessToken: 'restored-token' });
+    const restoredToken = tokenWithSubject('1');
+    refresh.flush({ accessToken: restoredToken });
     await navigation;
 
     expect(router.url).toBe('/account');
     const profile = http.expectOne('/api/auth/me');
-    expect(profile.request.headers.get('Authorization')).toBe('Bearer restored-token');
+    expect(profile.request.headers.get('Authorization')).toBe(`Bearer ${restoredToken}`);
     profile.flush({ id: 42, name: 'Restored Customer', email: credentials.email });
     harness.detectChanges();
     expect(harness.routeNativeElement!.textContent).toContain('Restored Customer');
+  });
+
+  it('binds reload restoration to the previous tab identity even if the change marker was missed', async () => {
+    sessionStorage.setItem('godateer:tab-account-hint', '7');
+    const navigation = harness.navigateByUrl('/account');
+    await vi.waitFor(() => finishCsrf());
+    const refresh = http.expectOne('/api/auth/refresh');
+    expect(refresh.request.headers.get('X-Expected-Account')).toBe('7');
+    refresh.flush(null, { status: 409, statusText: 'Conflict' });
+    await navigation;
+    expect(router.url).toBe('/login');
+    http.expectNone('/api/auth/me');
   });
 
   it('submits once, preserves the password, and fetches the signed-in profile', async () => {
@@ -106,7 +141,7 @@ describe('Customer sign-in', () => {
     expect(login.request.headers.has('Authorization')).toBe(false);
     expect(login.request.headers.get('X-XSRF-TOKEN')).toBe('csrf-proof');
     expect(harness.routeNativeElement!.querySelector('fieldset')?.disabled).toBe(true);
-    login.flush({ accessToken: 'test-token' });
+    login.flush({ accessToken: 'test-token', accountId: '1' });
     await harness.fixture.whenStable();
     harness.detectChanges();
 
@@ -195,12 +230,56 @@ describe('Customer sign-in', () => {
     const refresh = http.expectOne('/api/auth/refresh');
     expect(refresh.request.headers.has('Authorization')).toBe(false);
     expect(refresh.request.headers.get('X-XSRF-TOKEN')).toBe('csrf-proof');
-    refresh.flush({ accessToken: 'replacement-token' });
+    refresh.flush({ accessToken: 'replacement-token', accountId: '1' });
     const retry = http.expectOne('/api/auth/me');
     expect(retry.request.headers.get('Authorization')).toBe('Bearer replacement-token');
     retry.flush({ id: 42, name: 'Recovered Customer', email: credentials.email });
     harness.detectChanges();
     expect(harness.routeNativeElement!.textContent).toContain('Recovered Customer');
+  });
+
+  it.each([{ accessToken: 'other-account-token', accountId: '2' }, { accessToken: tokenWithSubject('2') }])(
+    'never replays a protected request under another account after a missed tab event (%#)', async (response) => {
+      await signIn();
+      http.expectOne('/api/auth/me').flush({ id: 1, name: 'Customer', email: credentials.email, role: 'CUSTOMER' });
+      const result = firstValueFrom(auth.getProfile());
+      const rejected = expect(result).rejects.toMatchObject({ status: 409 });
+      http.expectOne('/api/auth/me').flush(null, { status: 401, statusText: 'Unauthorized' });
+      const refresh = http.expectOne('/api/auth/refresh');
+      expect(refresh.request.headers.get('X-Expected-Account')).toBe('1');
+      refresh.flush(response);
+      http.expectNone('/api/auth/me');
+      await rejected;
+      expect(auth.accessToken()).toBeNull();
+    },
+  );
+
+  it.each([200, 401])('discards a delayed protected %s after a new login in the same tab', async (status) => {
+    await signIn();
+    http.expectOne('/api/auth/me').flush({ id: 1, name: 'Customer', email: credentials.email, role: 'CUSTOMER' });
+    const rejected = expect(firstValueFrom(auth.getProfile())).rejects.toMatchObject({ status: 409 });
+    const original = http.expectOne('/api/auth/me');
+    const nextLogin = firstValueFrom(auth.login({ ...credentials, email: 'another@example.test' }));
+    loginRequest().flush({ accessToken: 'new-token', accountId: '2' });
+    await nextLogin;
+    original.flush({}, { status, statusText: status === 200 ? 'OK' : 'Unauthorized' });
+    await rejected;
+    http.expectNone('/api/auth/refresh');
+    http.expectNone('/api/auth/me');
+    expect(auth.accessToken()).toBe('new-token');
+  });
+
+  it('clears state on a missed tab event and refuses to restore the changed cookie', async () => {
+    await signIn();
+    http.expectOne('/api/auth/me').flush({ id: 1, name: 'Customer', email: credentials.email, role: 'CUSTOMER' });
+    localStorage.setItem('godateer:browser-session-change', 'new-browser-marker');
+    expect(auth.accessToken()).toBeNull();
+    await expect(firstValueFrom(auth.refresh())).rejects.toMatchObject({ status: 409 });
+    await harness.fixture.whenStable();
+    harness.detectChanges();
+    http.expectNone('/api/auth/refresh');
+    expect(router.url).toBe('/login');
+    expect(harness.routeNativeElement!.textContent).toContain('browser session changed');
   });
 
   it('shares one refresh for concurrent and late protected 401 responses', async () => {
@@ -212,7 +291,7 @@ describe('Customer sign-in', () => {
     const [first, second, late] = http.match('/api/auth/me');
     first.flush(null, { status: 401, statusText: 'Unauthorized' });
     second.flush(null, { status: 401, statusText: 'Unauthorized' });
-    http.expectOne('/api/auth/refresh').flush({ accessToken: 'replacement-token' });
+    http.expectOne('/api/auth/refresh').flush({ accessToken: 'replacement-token', accountId: '1' });
     late.flush(null, { status: 401, statusText: 'Unauthorized' });
 
     const retries = http.match('/api/auth/me');
@@ -249,7 +328,7 @@ describe('Customer sign-in', () => {
       await vi.waitFor(() => finishCsrf());
       const refresh = http.expectOne('/api/auth/refresh');
       expect(refresh.request.headers.get('X-XSRF-TOKEN')).toBe('csrf-proof');
-      refresh.flush({ accessToken: 'replacement' });
+      refresh.flush({ accessToken: 'replacement', accountId: '1' });
       await expect(Promise.all([first, second])).resolves.toEqual(['replacement', 'replacement']);
       expect(auth.accessToken()).toBe('replacement');
     });

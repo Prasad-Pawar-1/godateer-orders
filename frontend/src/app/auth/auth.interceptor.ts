@@ -2,27 +2,40 @@ import { DOCUMENT } from '@angular/common';
 import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
 import { Router } from '@angular/router';
-import { catchError, of, switchMap, throwError } from 'rxjs';
+import { catchError, of, switchMap, tap, throwError } from 'rxjs';
 import { AuthService, CUSTOMER_PROFILE_URL } from './auth.service';
 
 export const authInterceptor: HttpInterceptorFn = (request, next) => {
   const document = inject(DOCUMENT);
   const url = URL.parse(request.url, document.baseURI);
 
-  if (!url || url.origin !== document.location.origin || url.pathname !== CUSTOMER_PROFILE_URL ||
-      url.username || url.password || request.method !== 'GET') {
+  if (!url || url.origin !== document.location.origin || url.username || url.password) {
+    return next(request);
+  }
+  const protectedRead = request.method === 'GET' &&
+    [CUSTOMER_PROFILE_URL, '/api/admin/accounts'].includes(url.pathname);
+  const protectedWrite = (request.method === 'POST' &&
+    (url.pathname === '/api/admin/accounts' || /^\/api\/admin\/accounts\/\d+\/resend$/.test(url.pathname))) ||
+    (request.method === 'PATCH' && /^\/api\/admin\/accounts\/\d+\/status$/.test(url.pathname));
+  if (!protectedRead && !protectedWrite) {
     return next(request);
   }
 
   const auth = inject(AuthService);
   const router = inject(Router);
   const token = auth.accessToken();
+  const revision = auth.sessionRevision();
   const withBearer = (accessToken: string | null) => accessToken
     ? request.clone({ setHeaders: { Authorization: `Bearer ${accessToken}` } })
     : request;
 
+  if (protectedWrite) {
+    return next(withBearer(token)).pipe(tap(() => auth.assertCurrent(revision)));
+  }
+
   return next(withBearer(token)).pipe(
     catchError((error: unknown) => {
+      auth.assertCurrent(revision);
       if (!(error instanceof HttpErrorResponse) || error.status !== 401 || !token) {
         return throwError(() => error);
       }
@@ -40,16 +53,20 @@ export const authInterceptor: HttpInterceptorFn = (request, next) => {
           }
           return throwError(() => failure);
         }),
-        switchMap((accessToken) => next(withBearer(accessToken)).pipe(
-          catchError((failure: unknown) => {
-            if (failure instanceof HttpErrorResponse && failure.status === 401 &&
-                auth.clearSessionIfCurrent(accessToken)) {
-              void router.navigateByUrl('/login', { replaceUrl: true });
-            }
-            return throwError(() => failure);
-          }),
-        )),
+        switchMap((accessToken) => {
+          auth.assertCurrent(revision);
+          return next(withBearer(accessToken)).pipe(
+            catchError((failure: unknown) => {
+              if (failure instanceof HttpErrorResponse && failure.status === 401 &&
+                  auth.clearSessionIfCurrent(accessToken)) {
+                void router.navigateByUrl('/login', { replaceUrl: true });
+              }
+              return throwError(() => failure);
+            }),
+          );
+        }),
       );
     }),
+    tap(() => auth.assertCurrent(revision)),
   );
 };
