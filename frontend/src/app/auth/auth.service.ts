@@ -1,6 +1,6 @@
 import { DOCUMENT } from '@angular/common';
 import { HttpClient, HttpErrorResponse, HttpXsrfTokenExtractor } from '@angular/common/http';
-import { inject, Injectable, signal } from '@angular/core';
+import { computed, inject, Injectable, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
 import { catchError, defer, finalize, firstValueFrom, from, map, Observable, of, shareReplay, switchMap, tap, throwError } from 'rxjs';
@@ -40,6 +40,7 @@ export class AuthService {
   private readonly browser = inject(BrowserSession);
   private readonly router = inject(Router);
   private readonly token = signal<string | null>(null);
+  readonly signedIn = computed(() => this.token() !== null);
   private accountId: string | null = null;
   private csrfReady = false;
   private csrfRequest?: Observable<void>;

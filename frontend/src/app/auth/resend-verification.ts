@@ -3,11 +3,13 @@ import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { Field } from '../ui/field';
+import { validateForm } from '../ui/form-feedback';
 import { validEmail } from './auth-validation';
 
 @Component({
   selector: 'app-resend-verification',
-  imports: [ReactiveFormsModule, RouterLink],
+  imports: [ReactiveFormsModule, RouterLink, Field],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: './auth-form.scss',
   template: `
@@ -15,16 +17,12 @@ import { validEmail } from './auth-validation';
       <a routerLink="/login">Back to sign in</a>
       <h1>Resend verification email</h1>
       @if (state() !== 'accepted') {
-        <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
+        <form [formGroup]="form" (ngSubmit)="submit($event)" novalidate>
           <fieldset [disabled]="state() === 'pending'">
-            <label for="email">Signup email</label>
-            <input id="email" type="text" inputmode="email" autocomplete="email" autocapitalize="none"
-              spellcheck="false" formControlName="email" required
-              [attr.aria-invalid]="form.controls.email.touched && form.controls.email.invalid"
-              [attr.aria-describedby]="form.controls.email.touched && form.controls.email.invalid ? 'email-error' : null">
-            @if (form.controls.email.touched && form.controls.email.invalid) {
-              <p id="email-error" class="error">Enter a valid email address.</p>
-            }
+            <app-field fieldId="email" label="Signup email" [control]="form.controls.email" [required]="true"
+              [messages]="{ email: 'Enter a valid email address.' }">
+              <input type="text" inputmode="email" autocomplete="email" formControlName="email" autocapitalize="none" spellcheck="false" required>
+            </app-field>
             <button type="submit">Resend verification email</button>
           </fieldset>
         </form>
@@ -53,12 +51,11 @@ export class ResendVerification {
     email: ['', ({ value }: { value: string }) => validEmail(value) ? null : { email: true }],
   });
 
-  protected submit(): void {
+  protected submit(event: Event): void {
     if (this.state() === 'pending' || this.state() === 'accepted') {
       return;
     }
-    if (this.form.invalid) {
-      this.form.markAllAsTouched();
+    if (!validateForm(this.form, event.target)) {
       return;
     }
 

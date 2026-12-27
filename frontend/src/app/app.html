@@ -4,14 +4,19 @@
       <span class="brand-mark" aria-hidden="true">G</span>
       <span>Godateer <small lang="mr">गोदातीर</small></span>
     </a>
-    <nav aria-label="Account">
-      <a routerLink="/login">Sign in</a>
-      <a class="account-link" routerLink="/register">Create account</a>
+    <nav aria-label="Main navigation">
+      <a href="#catalogue">Catalogue</a>
+      @if (signedIn()) {
+        <a class="account-link" routerLink="/account">My account</a>
+      } @else {
+        <a routerLink="/login">Sign in</a>
+        <a class="account-link" routerLink="/register">Create account</a>
+      }
     </nav>
   </div>
 </header>
 
-<main class="frame">
+<main class="frame" id="catalogue" tabindex="-1">
   <h1 class="eyebrow">Godateer catalogue</h1>
   @let catalogue = products();
   @switch (catalogue.kind) {

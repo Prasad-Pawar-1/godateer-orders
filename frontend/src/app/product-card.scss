@@ -58,3 +58,15 @@ p {
   color: var(--gray-700);
   line-height: 1.55;
 }
+.availability {
+  display: inline-block;
+  margin-block: 0.5rem 0;
+  padding: 0.25rem 0.6rem;
+  border: 1px solid currentColor;
+  border-radius: var(--radius);
+  color: var(--earth);
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+
+.availability.available { color: var(--forest); }

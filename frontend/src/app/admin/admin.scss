@@ -31,8 +31,8 @@
   margin-block: 1rem;
   padding: clamp(.9rem, 3vw, 1.5rem);
   border: 1px solid var(--line);
-  border-radius: .75rem;
-  background: #fffaf0;
+  border-radius: var(--radius);
+  background: var(--surface);
 }
 
 .controls label, .fields {
@@ -42,25 +42,7 @@
 
 .fields {
   max-inline-size: 28rem;
-}
-
-input, select, button {
-  min-block-size: 2.75rem;
-  padding: .45rem .65rem;
-  border: 1px solid #65734c;
-  border-radius: .35rem;
-  font: inherit;
-}
-
-button {
-  color: white;
-  background: var(--forest-deep);
-  cursor: pointer;
-}
-
-button:disabled {
-  opacity: .65;
-  cursor: default;
+  gap: 0.75rem;
 }
 
 .records {
@@ -83,8 +65,5 @@ button:disabled {
   .records li {
     grid-template-columns: 1fr;
   }
-}
-
-.error {
-  color: #892929;
+  .controls > :is(label, app-field) { inline-size: 100%; }
 }

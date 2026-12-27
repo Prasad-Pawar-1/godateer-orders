@@ -129,7 +129,7 @@ class LiquibaseBaselineTests {
                 """).query().singleRow())
                 .containsEntry("id", productId).containsEntry("sku", "GOD-OYS-FRESH-200")
                 .containsEntry("name", "Existing pack").containsEntry("pack_weight_grams", 200)
-                .containsEntry("price_paise", 7300).containsEntry("active", true);
+                .containsEntry("price_paise", new java.math.BigDecimal("7300")).containsEntry("active", true);
         assertThat(jdbc.sql("SELECT sku FROM public.products WHERE slug = 'sample-pack'")
                 .query(String.class).single()).isEqualTo("legacy-sample-pack");
         assertThat(before.query().singleRow()).usingRecursiveComparison().isEqualTo(legacyRow);

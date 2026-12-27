@@ -13,7 +13,9 @@ import { AuthService } from '../auth/auth.service';
     <main class="admin">
       <header class="masthead">
         <a routerLink="/" class="brand">Godateer <span lang="mr">गोदातीर</span></a>
-        <nav aria-label="Administrator navigation"><a routerLink="/account">My account</a></nav>
+        <nav class="actions" aria-label="Administrator navigation">
+          <a routerLink="/" fragment="catalogue">Browse catalogue</a><a routerLink="/account">My account</a>
+        </nav>
       </header>
       <h1>Admin dashboard</h1>
       @if (profile(); as staff) {
@@ -21,6 +23,10 @@ import { AuthService } from '../auth/auth.service';
           <p role="alert">Could not load your staff profile. <a routerLink="/account">Return to your account</a>.</p>
         } @else {
           <p>Signed in as {{ staff.name }} · {{ staff.role === 'SUPER_ADMIN' ? 'Super administrator' : 'Administrator' }}</p>
+          <section class="panel">
+            <h2>Catalogue and inventory</h2>
+            <a routerLink="/admin/products">Manage products and stock</a>
+          </section>
           @if (staff.role === 'SUPER_ADMIN') {
             <section class="panel">
               <h2>Administrators</h2>

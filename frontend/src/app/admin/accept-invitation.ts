@@ -2,14 +2,16 @@ import { Location } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
+import { AbstractControl, NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { validPassword } from '../auth/auth-validation';
 import { AdminApi } from './admin-api';
+import { Field } from '../ui/field';
+import { validateForm } from '../ui/form-feedback';
 
 @Component({
   selector: 'app-accept-invitation',
-  imports: [ReactiveFormsModule, RouterLink],
+  imports: [ReactiveFormsModule, RouterLink, Field],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: '../auth/auth-form.scss',
   template: `
@@ -20,14 +22,17 @@ import { AdminApi } from './admin-api';
       } @else if (!validLink) {
         <p role="alert">Open the invitation link from your email.</p>
       } @else {
-        <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
+        <form [formGroup]="form" (ngSubmit)="submit($event)" novalidate>
           <fieldset [disabled]="pending()">
-            <label for="password">New password</label>
-            <input id="password" formControlName="password" type="password" autocomplete="new-password"
-              aria-describedby="password-help" required>
-            <p id="password-help">Use 15–128 characters.</p>
-            <label for="confirmation">Confirm password</label>
-            <input id="confirmation" formControlName="confirmation" type="password" autocomplete="new-password" required>
+            <app-field fieldId="password" label="New password" [control]="form.controls.password" [required]="true"
+              [messages]="{ password: 'Use 15–128 characters.' }" hint="Use 15–128 characters.">
+              <input formControlName="password" type="password" autocomplete="new-password" required
+                (input)="form.controls.confirmation.updateValueAndValidity()">
+            </app-field>
+            <app-field fieldId="confirmation" label="Confirm password" [control]="form.controls.confirmation" [required]="true"
+              [messages]="{ mismatch: 'Enter the same password again.' }">
+              <input formControlName="confirmation" type="password" autocomplete="new-password" required>
+            </app-field>
             <button type="submit">Accept invitation</button>
           </fieldset>
         </form>
@@ -45,7 +50,12 @@ export class AcceptInvitation {
   protected readonly accepted = signal(false);
   protected readonly pending = signal(false);
   protected readonly error = signal('');
-  protected readonly form = inject(NonNullableFormBuilder).group({ password: '', confirmation: '' });
+  protected readonly form = inject(NonNullableFormBuilder).group({
+    password: ['', [Validators.required, ({ value }: { value: string }) =>
+      validPassword(value, 15) ? null : { password: true }]],
+    confirmation: ['', [Validators.required, (control: AbstractControl) => control.parent &&
+      control.value !== control.parent.get('password')?.value ? { mismatch: true } : null]],
+  });
 
   constructor() {
     if (this.token) {
@@ -53,13 +63,11 @@ export class AcceptInvitation {
     }
   }
 
-  protected submit(): void {
+  protected submit(event: Event): void {
     if (this.pending() || this.accepted() || !this.validLink) return;
-    const { password, confirmation } = this.form.getRawValue();
-    if (!validPassword(password, 15) || password !== confirmation) {
-      this.error.set('Enter a password of 15–128 characters and confirm it exactly.');
-      return;
-    }
+    this.form.controls.confirmation.updateValueAndValidity();
+    if (!validateForm(this.form, event.target)) return;
+    const { password } = this.form.getRawValue();
     this.error.set('');
     this.pending.set(true);
     this.api.accept(this.token, password).pipe(takeUntilDestroyed(this.destroy)).subscribe({

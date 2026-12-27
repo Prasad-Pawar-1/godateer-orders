@@ -14,6 +14,19 @@ describe('Administrator flows', () => {
   const password = ' exact staff password ';
   const endpoint = '/api/admin/accounts';
 
+  beforeAll(() => {
+    // jsdom does not implement native modal dialogs.
+    Object.defineProperties(HTMLDialogElement.prototype, {
+      showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+      close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
+    });
+  });
+
+  afterAll(() => {
+    Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+    Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
+  });
+
   beforeEach(async () => {
     localStorage.removeItem('godateer:browser-session-change');
     sessionStorage.removeItem('godateer:tab-session-change');
@@ -58,6 +71,79 @@ describe('Administrator flows', () => {
       .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     harness.detectChanges();
   }
+
+  it('lets staff create a SKU and confirm a stock movement with bearer and CSRF proof', async () => {
+    login();
+    const navigation = harness.navigateByUrl('/admin/products');
+    await profile('ADMIN');
+    await navigation;
+    const load = () => http.expectOne(request => request.url === '/api/admin/products' && request.method === 'GET');
+    const pack = { id: 42, sku: 'FRESH-500', name: 'Fresh 500 g', description: 'Cook in a pan',
+      packWeightGrams: 500, pricePaise: 9900, active: false, stockQuantity: 0 };
+    const page = (items: object[]) => ({ items, total: items.length, page: 0, size: 20 });
+    const flushResource = (request: () => ReturnType<typeof load>, items: object[]) =>
+      vi.waitFor(() => {
+        harness.detectChanges();
+        request().flush(page(items));
+      });
+    await flushResource(load, []);
+    harness.detectChanges();
+    const click = (label: string) => {
+      const buttons = [...harness.routeNativeElement!.querySelectorAll('button')];
+      buttons.find(button => button.textContent?.trim() === label)!.click();
+      harness.detectChanges();
+    };
+    click('Create product');
+    const editor = harness.routeNativeElement!.querySelector<HTMLDialogElement>('dialog[open]');
+    expect(editor?.textContent).toContain('New product');
+    submit('form:has([formControlName="sku"])');
+    http.expectNone({ method: 'POST', url: '/api/admin/products' });
+    expect(document.activeElement?.id).toBe('product-sku');
+    expect(editor?.textContent).toContain('* SKU is required.');
+    setValue('[formControlName="sku"]', pack.sku);
+    setValue('[formControlName="name"]', pack.name);
+    setValue('[formControlName="description"]', pack.description);
+    setValue('[formControlName="packWeightGrams"]', '500');
+    setValue('[formControlName="price"]', '99');
+    submit('form:has([formControlName="sku"])');
+    const create = http.expectOne({ method: 'POST', url: '/api/admin/products' });
+    expect(create.request.headers.get('Authorization')).toBe('Bearer staff-token');
+    expect(create.request.headers.get('X-XSRF-TOKEN')).toBe('proof');
+    expect(create.request.body.price).toBe(99);
+    create.flush(pack);
+    harness.detectChanges();
+    await flushResource(load, [pack]);
+    harness.detectChanges();
+    click('Edit product');
+    expect(harness.routeNativeElement!.querySelector('dialog[open]')?.textContent).toContain('Edit FRESH-500');
+    click('Cancel');
+
+    click('Manage stock');
+    const historyUrl = '/api/admin/products/42/movements';
+    const history = () => http.expectOne(request => request.url === historyUrl);
+    await flushResource(history, []);
+    harness.detectChanges();
+    submit('form:has([formControlName="reason"])');
+    expect(harness.routeNativeElement!.textContent).toContain('* Reason is required.');
+    expect(document.activeElement?.id).toBe('stock-reason');
+    setValue('[formControlName="reason"]', 'Morning delivery');
+    submit('form:has([formControlName="reason"])');
+    const url = '/api/admin/products/42/adjustments';
+    http.expectNone(url);
+    click('Confirm movement');
+    const movement = http.expectOne({ method: 'POST', url });
+    expect(movement.request.headers.get('X-XSRF-TOKEN')).toBe('proof');
+    expect(movement.request.body).toMatchObject({ type: 'ADD', quantity: 1, reason: 'Morning delivery' });
+    const result = { actorId: 1, id: 1, movementType: 'ADD', quantityChange: 1,
+      previousQuantity: 0, resultingQuantity: 1, reason: 'Morning delivery', createdAt: '2026-12-27T06:00:00Z' };
+    movement.flush(result);
+    harness.detectChanges();
+    await flushResource(load, [{ ...pack, stockQuantity: 1 }]);
+    await flushResource(history, [result]);
+    harness.detectChanges();
+    expect(harness.routeNativeElement!.textContent).toContain('Stock movement recorded.');
+    expect(harness.routeNativeElement!.textContent).toContain('Morning delivery');
+  });
 
   it('redirects ADMIN away from owner account management', async () => {
     login();
@@ -114,9 +200,11 @@ describe('Administrator flows', () => {
     expect(invite.request.body).toEqual({ name: 'Staff', email });
     expect(invite.request.headers.get('Authorization')).toBe('Bearer staff-token');
     expect(invite.request.headers.get('X-XSRF-TOKEN')).toBe('proof');
-    invite.flush({}, { status: 409, statusText: 'Conflict' });
+    invite.flush({ detail: 'An account already uses that email.' }, { status: 409, statusText: 'Conflict' });
     harness.detectChanges();
-    expect(harness.routeNativeElement!.querySelector('[role=alert]')!.textContent).toContain('conflicts');
+    expect(harness.routeNativeElement!.querySelector('#invite-email-error')!.textContent)
+      .toContain('* An account already uses this email.');
+    expect(document.activeElement?.id).toBe('invite-email');
   });
 
   it('accepts an invitation with exact password, cookie proof and no bearer credentials', async () => {
@@ -126,6 +214,9 @@ describe('Administrator flows', () => {
     setValue('#confirmation', 'different password');
     submit('form');
     http.expectNone('/api/auth/csrf');
+    expect(harness.routeNativeElement!.querySelector('#confirmation-error')!.textContent)
+      .toContain('* Enter the same password again.');
+    expect(document.activeElement?.id).toBe('confirmation');
     setValue('#confirmation', password);
     submit('form');
     csrf();

@@ -3,6 +3,8 @@ import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
+import { Field } from '../ui/field';
+import { validateForm } from '../ui/form-feedback';
 import { validEmail, validName, validPassword } from '../auth/auth-validation';
 
 type Submission =
@@ -36,7 +38,7 @@ function submissionError(error: unknown): string {
 
 @Component({
   selector: 'app-register',
-  imports: [ReactiveFormsModule, RouterLink],
+  imports: [ReactiveFormsModule, RouterLink, Field],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './register.html',
   styleUrl: '../auth/auth-form.scss',
@@ -53,13 +55,12 @@ export class Register {
       validPassword(value, 15) ? null : { password: true }],
   });
 
-  protected submit(): void {
+  protected submit(event: Event): void {
     const current = this.state().kind;
     if (current === 'pending' || current === 'accepted') {
       return;
     }
-    if (this.form.invalid) {
-      this.form.markAllAsTouched();
+    if (!validateForm(this.form, event.target)) {
       this.state.set({ kind: 'error', message: VALIDATION_FALLBACK });
       return;
     }

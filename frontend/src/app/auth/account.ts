@@ -16,7 +16,7 @@ type ProfileState =
   styleUrl: './auth-form.scss',
   template: `
     <main>
-      <a routerLink="/">Back to home</a>
+      <a routerLink="/" fragment="catalogue">Browse catalogue</a>
       <h1>Your account</h1>
       @let current = state();
       @switch (current.kind) {

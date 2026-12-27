@@ -1,35 +1,24 @@
 <main>
-  <a routerLink="/">Back to home</a>
+  <a routerLink="/" fragment="catalogue">Browse catalogue</a>
   <h1>Create a customer account</h1>
 
   @let submission = state();
   @if (submission.kind !== 'accepted') {
-    <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
+    <form [formGroup]="form" (ngSubmit)="submit($event)" novalidate>
       <fieldset [disabled]="submission.kind === 'pending'">
-        <label for="name">Name</label>
-        <input id="name" type="text" autocomplete="name" formControlName="name" required
-          [attr.aria-invalid]="form.controls.name.touched && form.controls.name.invalid"
-          [attr.aria-describedby]="form.controls.name.touched && form.controls.name.invalid ? 'name-error' : null">
-        @if (form.controls.name.touched && form.controls.name.invalid) {
-          <p id="name-error" class="error">Enter a name of up to 200 characters.</p>
-        }
+        <app-field fieldId="name" label="Name" [control]="form.controls.name" [required]="true"
+          [messages]="{ name: 'Enter a name of up to 200 characters.' }">
+          <input type="text" autocomplete="name" formControlName="name" required>
+        </app-field>
+        <app-field fieldId="email" label="Email" [control]="form.controls.email" [required]="true"
+          [messages]="{ email: 'Enter a valid email address of up to 254 characters.' }">
+          <input type="text" inputmode="email" autocomplete="email" formControlName="email" autocapitalize="none" spellcheck="false" required>
+        </app-field>
+        <app-field fieldId="password" label="Password" [control]="form.controls.password" [required]="true"
+          [messages]="{ password: 'Use 15–128 characters.' }" hint="Use 15–128 characters.">
+          <input type="password" autocomplete="new-password" formControlName="password" required>
+        </app-field>
 
-        <label for="email">Email</label>
-        <input id="email" type="text" inputmode="email" autocomplete="email" formControlName="email"
-          autocapitalize="none" spellcheck="false" required
-          [attr.aria-invalid]="form.controls.email.touched && form.controls.email.invalid"
-          [attr.aria-describedby]="form.controls.email.touched && form.controls.email.invalid ? 'email-error' : null">
-        @if (form.controls.email.touched && form.controls.email.invalid) {
-          <p id="email-error" class="error">Enter a valid email address of up to 254 characters.</p>
-        }
-
-        <label for="password">Password</label>
-        <input id="password" type="password" autocomplete="new-password" formControlName="password"
-          aria-describedby="password-help" required
-          [attr.aria-invalid]="form.controls.password.touched && form.controls.password.invalid">
-        <p id="password-help" [class.error]="form.controls.password.touched && form.controls.password.invalid">
-          Use 15–128 characters.
-        </p>
 
         <button type="submit">Create account</button>
       </fieldset>

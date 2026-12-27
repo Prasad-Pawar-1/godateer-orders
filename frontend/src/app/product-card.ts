@@ -26,6 +26,7 @@ const PRODUCT_PHOTOS = new Map([
           <strong>{{ item.pricePaise / 100 | currency:'INR':'symbol':'1.0-2' }}</strong>
         </div>
         <p>{{ item.description }}</p>
+        <p class="availability" [class.available]="item.inStock">{{ item.inStock ? 'In stock' : 'Out of stock' }}</p>
       </div>
     </article>
   `,

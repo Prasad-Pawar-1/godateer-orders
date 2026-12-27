@@ -46,4 +46,7 @@
     <changeSet id="create-admin-invitations" author="godateer">
         <sqlFile path="db/changelog/create-admin-invitations.sql"/>
     </changeSet>
+    <changeSet id="add-product-inventory" author="godateer">
+        <sqlFile path="db/changelog/add-product-inventory.sql"/>
+    </changeSet>
 </databaseChangeLog>
