@@ -1,6 +1,7 @@
 package com.godateer.godateer_orders.catalogue;
 
 import java.math.BigDecimal;
+import java.sql.Types;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -35,25 +36,28 @@ class AdminProductRepository {
         return new Page<>(items, page, size, total);
     }
 
-    Product create(String sku, String slug, ProductValues values) {
+    Product create(String sku, String slug, int weight, ProductValues values) {
         return bind(jdbc.sql("""
                 INSERT INTO public.products (sku, slug, name, description, pack_weight_grams, price_paise, active)
                 VALUES (:sku, :slug, :name, :description, :weight, :price, :active)
                 RETURNING
-                """ + COLUMNS).param("sku", sku).param("slug", slug), values).query(Product.class).single();
+                """ + COLUMNS).param("sku", sku).param("slug", slug).param("weight", weight), values)
+                .query(Product.class).single();
     }
 
-    Optional<Product> update(long id, ProductValues values) {
+    Optional<Product> update(long id, Integer expectedWeight, ProductValues values) {
         return bind(jdbc.sql("""
-                UPDATE public.products SET name = :name, description = :description, pack_weight_grams = :weight,
+                UPDATE public.products SET name = :name, description = :description,
                     price_paise = :price, active = :active, updated_at = statement_timestamp()
-                WHERE id = :id RETURNING
-                """ + COLUMNS).param("id", id), values).query(Product.class).optional();
+                WHERE id = :id AND (:expectedWeight IS NULL OR pack_weight_grams = :expectedWeight)
+                RETURNING
+                """ + COLUMNS).param("id", id).param("expectedWeight", expectedWeight, Types.INTEGER), values)
+                .query(Product.class).optional();
     }
 
     private JdbcClient.StatementSpec bind(JdbcClient.StatementSpec sql, ProductValues values) {
         return sql.param("name", values.name()).param("description", values.description())
-                .param("weight", values.weight()).param("price", values.pricePaise()).param("active", values.active());
+                .param("price", values.pricePaise()).param("active", values.active());
     }
 
     Optional<Integer> lockStock(long id) {
@@ -89,7 +93,7 @@ class AdminProductRepository {
         return new Page<>(items, page, size, total);
     }
 
-    record ProductValues(String name, String description, int weight, BigDecimal pricePaise, boolean active) {}
+    record ProductValues(String name, String description, BigDecimal pricePaise, boolean active) {}
     record Product(long id, String sku, String slug, String name, String description, int packWeightGrams,
             int pricePaise, boolean active, int stockQuantity, OffsetDateTime createdAt, OffsetDateTime updatedAt) {}
     record Movement(long id, long actorId, String movementType, int quantityChange, int previousQuantity,

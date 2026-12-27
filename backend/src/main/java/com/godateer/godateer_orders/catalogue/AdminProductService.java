@@ -37,9 +37,10 @@ class AdminProductService {
     public AdminProductRepository.Product create(AdminProductController.Create body) {
         String sku = required(body.sku(), 80, "SKU").toUpperCase(Locale.ROOT);
         if (!sku.matches("[A-Z0-9]+(?:-[A-Z0-9]+)*")) throw bad("Use letters, digits and hyphens for the SKU.");
-        var values = values(body.name(), body.description(), body.packWeightGrams(), body.price(), false);
+        int grams = wholeNumber(body.packWeightGrams(), 1, "Pack weight");
+        var values = values(body.name(), body.description(), body.price(), false);
         try {
-            return products.create(sku, sku.toLowerCase(Locale.ROOT), values);
+            return products.create(sku, sku.toLowerCase(Locale.ROOT), grams, values);
         } catch (DuplicateKeyException duplicate) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "The SKU or its catalogue slug already exists.");
         }
@@ -48,19 +49,20 @@ class AdminProductService {
     @Transactional
     public AdminProductRepository.Product update(long id, AdminProductController.Edit body) {
         if (body.active() == null) throw bad("Provide the active status.");
-        var values = values(body.name(), body.description(), body.packWeightGrams(), body.price(), body.active());
-        return products.update(id, values).orElseThrow(this::missing);
+        Integer expectedWeight = body.packWeightGrams() == null ? null : wholeNumber(body.packWeightGrams(), 1, "Pack weight");
+        var values = values(body.name(), body.description(), body.price(), body.active());
+        return products.update(id, expectedWeight, values).orElseThrow(() -> products.exists(id)
+                ? new ResponseStatusException(HttpStatus.CONFLICT, "Pack weight cannot change. Create a new SKU for a different pack size.")
+                : missing());
     }
 
-    private AdminProductRepository.ProductValues values(String name, String description, BigDecimal weight,
-            BigDecimal price, boolean active) {
-        int grams = wholeNumber(weight, 1, "Pack weight");
+    private AdminProductRepository.ProductValues values(String name, String description, BigDecimal price, boolean active) {
         if (price == null || price.signum() <= 0 || price.stripTrailingZeros().scale() > 2
                 || price.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE, 2)) > 0) {
             throw bad("Price must be positive, fit in integer paise and have at most two decimal places.");
         }
         return new AdminProductRepository.ProductValues(required(name, 200, "Name"),
-                required(description, 2000, "Description"), grams, price.movePointRight(2).setScale(0, RoundingMode.UNNECESSARY), active);
+                required(description, 2000, "Description"), price.movePointRight(2).setScale(0, RoundingMode.UNNECESSARY), active);
     }
 
     @Transactional

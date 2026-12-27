@@ -9,8 +9,8 @@ All staff calls use the existing bearer authentication. The Angular client sends
 | Endpoint | Contract |
 | --- | --- |
 | GET `/api/admin/products` | List products with `query` for name or SKU, `status` of `ACTIVE` or `INACTIVE`, `sort` of `name`, `sku`, `price`, `stock` or `updated`, and `direction` of `asc` or `desc`. Zero-based `page` and `size` default to 0 and 20. |
-| POST `/api/admin/products` | Create a pack with `sku`, `name`, `description`, `packWeightGrams` and rupee `price`. Returns 201. The SKU is uppercased and immutable. New packs start inactive at zero stock. |
-| PUT `/api/admin/products/{id}` | Replace the editable fields including `active`. The response includes current stock, price in integer paise and the creation and update timestamps. |
+| POST `/api/admin/products` | Create a pack with `sku`, `name`, `description`, `packWeightGrams` and rupee `price`. Returns 201. The SKU is uppercased. The SKU and pack weight are fixed after creation. New packs start inactive at zero stock. |
+| PUT `/api/admin/products/{id}` | Update `name`, `description`, rupee `price` and `active`. A supplied `packWeightGrams` must match the stored weight. An attempted change returns 409 and leaves the product and stock history intact. The response includes current stock, integer paise and timestamps. |
 | POST `/api/admin/products/{id}/adjustments` | Record `type` of `ADD`, `REDUCE` or `ADJUST`, whole-packet `quantity` and `reason`. For `ADJUST`, quantity is the counted balance and `expectedQuantity` is required. Returns 201. The server identifies the actor. |
 | GET `/api/admin/products/{id}/movements` | Page through movements in newest-first order. Includes type, signed delta, previous and resulting balances, reason, account ID and time. |
 | GET `/api/products` | Public active catalogue. Existing fields are preserved and `inStock` is added. |
@@ -35,5 +35,5 @@ A product row owns its initial zero balance. Each movement locks that row, valid
 
 - At approximately 375 px and desktop width, use **Catalogue** from the home navigation and **Browse catalogue** from your account. Confirm active packs show weight, price and a text availability label.
 - Tab through sign-in, signup, verification resend and both invitation forms. Submit an empty form and verify focus, inline errors and required markers. Enter mismatched invitation passwords and verify the error is attached to the confirmation field.
-- Scroll to a product and choose **Edit product**. Check the dialog opens with the product name focused, stays usable with a narrow viewport, and returns focus when dismissed with Escape. Check the same behavior when opening inventory or confirming a staff status change.
+- Scroll to a product and choose **Edit product**. Check that the dialog opens with the product name focused, shows the existing weight as read-only, and returns focus on Escape. Create a separate SKU for a different pack size.
 - Retry a failed list request and check a duplicate administrator invitation or SKU. Check that stock requires confirmation and a reason and that the resulting movement is displayed.

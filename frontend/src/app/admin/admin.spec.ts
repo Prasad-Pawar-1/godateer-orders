@@ -115,8 +115,21 @@ describe('Administrator flows', () => {
     await flushResource(load, [pack]);
     harness.detectChanges();
     click('Edit product');
-    expect(harness.routeNativeElement!.querySelector('dialog[open]')?.textContent).toContain('Edit FRESH-500');
-    click('Cancel');
+    const edit = harness.routeNativeElement!.querySelector('dialog[open]')!;
+    expect(edit.textContent).toContain('Edit FRESH-500');
+    expect(edit.textContent).toContain('Create a new SKU for a different pack size.');
+    const weight = edit.querySelector<HTMLInputElement>('#product-weight')!;
+    expect(weight.readOnly).toBe(true);
+    expect(weight.value).toBe('500');
+    setValue('[formControlName="name"]', 'Edited fresh pack');
+    submit('dialog[open] form');
+    const update = http.expectOne({ method: 'PUT', url: '/api/admin/products/42' });
+    expect(update.request.body).toEqual({
+      name: 'Edited fresh pack', description: pack.description, price: 99, active: false,
+    });
+    update.flush({ ...pack, name: 'Edited fresh pack' });
+    await flushResource(load, [{ ...pack, name: 'Edited fresh pack' }]);
+    harness.detectChanges();
 
     click('Manage stock');
     const historyUrl = '/api/admin/products/42/movements';

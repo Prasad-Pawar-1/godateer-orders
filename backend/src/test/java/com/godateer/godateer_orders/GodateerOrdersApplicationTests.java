@@ -237,6 +237,44 @@ class GodateerOrdersApplicationTests {
 		}
 	}
 
+	@Test
+	void inventoryProductPackWeightCannotChangeAfterCreation() throws Exception {
+		var owner = signInAsOwner();
+		long id = createdProduct(owner.authorization());
+		try {
+			stock(id, owner.authorization(), """
+					{"type":"ADD","quantity":12,"reason":"Opening stock"}
+					""").andExpect(status().isCreated());
+			var product = jdbc.sql("SELECT * FROM public.products WHERE id = :id").param("id", id);
+			var movements = jdbc.sql("SELECT * FROM public.stock_movements WHERE product_id = :id ORDER BY id").param("id", id);
+			var original = product.query().singleRow();
+			var originalMovements = movements.query().listOfRows();
+			String changes = """
+					{"name":"Renamed packet","description":"New directions","price":93.25,"active":true%s}
+					""";
+			String path = MANAGED_PRODUCTS + "/" + id;
+			mvc.perform(withCsrf(put(path)).header("Authorization", owner.authorization())
+					.contentType(MediaType.APPLICATION_JSON).content(changes.formatted(",\"packWeightGrams\":200")))
+					.andExpect(status().isConflict()).andExpect(jsonPath("$.detail", containsString("Pack weight cannot change")));
+			assertThat(product.query().singleRow()).isEqualTo(original);
+			assertThat(movements.query().listOfRows()).isEqualTo(originalMovements);
+
+			for (String weight : List.of("", ",\"packWeightGrams\":500")) {
+				mvc.perform(withCsrf(put(path)).header("Authorization", owner.authorization())
+						.contentType(MediaType.APPLICATION_JSON).content(changes.formatted(weight)))
+						.andExpect(status().isOk()).andExpect(jsonPath("$.packWeightGrams").value(500))
+						.andExpect(jsonPath("$.name").value("Renamed packet"))
+						.andExpect(jsonPath("$.description").value("New directions"))
+						.andExpect(jsonPath("$.pricePaise").value(9325))
+						.andExpect(jsonPath("$.active").value(true))
+						.andExpect(jsonPath("$.stockQuantity").value(12));
+			}
+			assertThat(movements.query().listOfRows()).isEqualTo(originalMovements);
+		} finally {
+			deleteTestProduct(id);
+		}
+	}
+
 	private void deleteTestProduct(long id) {
 		jdbc.sql("DELETE FROM public.stock_movements WHERE product_id = :id").param("id", id).update();
 		jdbc.sql("DELETE FROM public.products WHERE id = :id").param("id", id).update();
@@ -257,7 +295,7 @@ class GodateerOrdersApplicationTests {
 	void localCatalogueFixtureUpdatesAnExistingPackWithoutCreatingDuplicates() throws Exception {
 		long originalId = jdbc.sql("""
 				INSERT INTO public.products (sku, slug, name, description, pack_weight_grams, price_paise, active)
-				VALUES ('GOD-OYS-FRESH-200', 'oyster-mushrooms-200g', 'Old fixture', 'Old description', 200, 7500, TRUE)
+				VALUES ('GOD-OYS-FRESH-200', 'oyster-mushrooms-200g', 'Old fixture', 'Old description', 225, 7500, TRUE)
 				RETURNING id
 				""").query(Long.class).single();
 		String fixture = Files.readString(Path.of("fixtures", "local-catalogue.sql"));
@@ -269,7 +307,7 @@ class GodateerOrdersApplicationTests {
 				.andExpect(jsonPath("$.length()").value(3))
 				.andExpect(jsonPath("$[0].id").value(originalId))
 				.andExpect(jsonPath("$[0].sku").value("GOD-OYS-FRESH-200"))
-				.andExpect(jsonPath("$[0].packWeightGrams").value(200))
+				.andExpect(jsonPath("$[0].packWeightGrams").value(225))
 				.andExpect(jsonPath("$[0].pricePaise").value(5900))
 				.andExpect(jsonPath("$[1].sku").value("GOD-OYS-DRIED-050"))
 				.andExpect(jsonPath("$[1].packWeightGrams").value(50))

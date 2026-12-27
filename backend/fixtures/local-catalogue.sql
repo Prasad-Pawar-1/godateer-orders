@@ -11,6 +11,5 @@ ON CONFLICT (slug) DO UPDATE SET
     sku = EXCLUDED.sku,
     name = EXCLUDED.name,
     description = EXCLUDED.description,
-    pack_weight_grams = EXCLUDED.pack_weight_grams,
     price_paise = EXCLUDED.price_paise,
     active = EXCLUDED.active;

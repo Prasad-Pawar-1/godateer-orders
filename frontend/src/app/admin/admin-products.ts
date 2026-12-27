@@ -83,9 +83,8 @@ export class AdminProducts {
     const editor = this.editor();
     if (!editor || this.pending()) return;
     if (!validateForm(this.productForm, event.target)) return;
-    const { sku, ...fields } = this.productForm.getRawValue();
     this.beginWrite();
-    this.api.save(editor.item, sku, fields).pipe(takeUntilDestroyed(this.destroy),
+    this.api.save(editor.item, this.productForm.getRawValue()).pipe(takeUntilDestroyed(this.destroy),
       finalize(() => this.pending.set(false))).subscribe({
       next: () => {
         this.editor.set(null);

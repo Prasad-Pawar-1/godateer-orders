@@ -17,7 +17,6 @@ export interface ManagedProduct {
 export interface ProductFields {
   name: string;
   description: string;
-  packWeightGrams: number;
   price: number;
   active: boolean;
 }
@@ -60,13 +59,14 @@ export class InventoryApi {
     });
   }
 
-  save(product: ManagedProduct | null, sku: string, fields: ProductFields) {
+  save(product: ManagedProduct | null, draft: ProductFields & { sku: string; packWeightGrams: number }) {
+    const { sku, packWeightGrams, ...fields } = draft;
     const revision = this.auth.sessionRevision();
     return this.auth.ensureCsrf().pipe(switchMap(() => {
       this.auth.assertCurrent(revision);
       return product
         ? this.http.put<ManagedProduct>(`${PRODUCTS}/${product.id}`, fields)
-        : this.http.post<ManagedProduct>(PRODUCTS, { sku, ...fields });
+        : this.http.post<ManagedProduct>(PRODUCTS, { sku, packWeightGrams, ...fields });
     }));
   }
 

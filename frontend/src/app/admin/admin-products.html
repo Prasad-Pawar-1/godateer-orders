@@ -40,10 +40,18 @@
           [messages]="{ pattern: 'Enter a description.', maxlength: 'Use up to 2,000 characters.' }">
           <textarea formControlName="description" required maxlength="2000" rows="3"></textarea>
         </app-field>
-        <app-field fieldId="product-weight" label="Pack weight (grams)" [control]="productForm.controls.packWeightGrams"
-          [required]="true" [messages]="{ min: 'Enter at least 1 gram.', max: 'Pack weight is too large.', pattern: 'Enter whole grams.' }">
-          <input type="number" formControlName="packWeightGrams" min="1" step="1" required>
-        </app-field>
+        @if (selection.item; as product) {
+          <div class="form-field">
+            <label for="product-weight">Pack weight (grams)</label>
+            <input id="product-weight" [value]="product.packWeightGrams" readonly aria-describedby="product-weight-note">
+            <small id="product-weight-note">Pack weight is fixed for this SKU. Create a new SKU for a different pack size.</small>
+          </div>
+        } @else {
+          <app-field fieldId="product-weight" label="Pack weight (grams)" [control]="productForm.controls.packWeightGrams"
+            [required]="true" [messages]="{ min: 'Enter at least 1 gram.', max: 'Pack weight is too large.', pattern: 'Enter whole grams.' }">
+            <input type="number" formControlName="packWeightGrams" min="1" step="1" required>
+          </app-field>
+        }
         <app-field fieldId="product-price" label="Price (₹)" [control]="productForm.controls.price" [required]="true"
           [messages]="{ min: 'Enter at least ₹0.01.', max: 'Price exceeds the supported range.', pattern: 'Use up to two decimal places.' }">
           <input type="number" formControlName="price" min="0.01" step="0.01" required>
