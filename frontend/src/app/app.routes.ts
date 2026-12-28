@@ -1,10 +1,17 @@
 import { Routes } from '@angular/router';
 import { accountGuard } from './auth/account.guard';
+import { customerCartGuard } from './cart/customer-cart.guard';
 import { adminGuard } from './admin/admin.guard';
 import { Home } from './home';
 
 export const routes: Routes = [
   { path: '', pathMatch: 'full', title: 'Home | Godateer Orders', component: Home },
+  { path: 'cart', title: 'Cart | Godateer Orders', canActivate: [customerCartGuard],
+    loadComponent: () => import('./cart/cart-page').then(module => module.CartPage) },
+  { path: 'checkout', title: 'Checkout Preview | Godateer Orders', canActivate: [customerCartGuard],
+    data: { checkout: true }, loadComponent: () => import('./cart/cart-page').then(module => module.CartPage) },
+  { path: 'admin/serviceable-pins', title: 'Serviceable PIN Codes | Godateer Orders', canActivate: [adminGuard],
+    loadComponent: () => import('./admin/serviceable-pins').then(module => module.ServiceablePins) },
   {
     path: 'admin-access',
     title: 'Administrator Access | Godateer Orders',

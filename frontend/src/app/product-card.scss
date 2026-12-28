@@ -70,3 +70,5 @@ p {
 }
 
 .availability.available { color: var(--forest); }
+.actions { margin-block-start: 0.65rem; }
+.actions:empty { display: none; }

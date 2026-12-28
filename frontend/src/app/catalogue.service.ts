@@ -10,6 +10,7 @@ export interface Product {
   packWeightGrams: number;
   pricePaise: number;
   inStock: boolean;
+  lowStockPackets: number | null;
 }
 
 @Injectable({ providedIn: 'root' })

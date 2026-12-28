@@ -31,6 +31,10 @@ import { AuthService } from '../auth/auth.service';
             <h2>Customers</h2>
             <a routerLink="/admin/customers">View and manage customers</a>
           </section>
+          <section class="panel">
+            <h2>Delivery</h2>
+            <a routerLink="/admin/serviceable-pins">Manage serviceable PIN codes</a>
+          </section>
           @if (staff.role === 'SUPER_ADMIN') {
             <section class="panel">
               <h2>Administrators</h2>

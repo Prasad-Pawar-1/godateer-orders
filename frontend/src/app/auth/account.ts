@@ -1,7 +1,7 @@
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { AccountProfile, AuthService } from './auth.service';
 import { CustomerSettings } from '../customer/customer-settings';
 
@@ -39,6 +39,9 @@ type ProfileState =
             <a routerLink="/admin">Admin dashboard</a>
           }
           @if (current.profile.role === 'CUSTOMER') {
+            <p><a routerLink="/cart">View cart</a>
+              @if (fromCheckout) { · <a routerLink="/checkout">Return to checkout</a> }
+            </p>
             <button type="button" class="secondary" [attr.aria-expanded]="showSettings()" aria-controls="customer-settings"
               (click)="showSettings.set(!showSettings())">{{ showSettings() ? 'Hide' : 'Manage' }} profile and addresses</button>
             <div id="customer-settings">
@@ -70,7 +73,8 @@ export class Account implements OnInit {
   protected readonly state = signal<ProfileState>({ kind: 'loading' });
   protected readonly signOutPending = signal(false);
   protected readonly signOutError = signal('');
-  protected readonly showSettings = signal(false);
+  protected readonly fromCheckout = inject(ActivatedRoute).snapshot.queryParamMap.get('fromCheckout') === 'true';
+  protected readonly showSettings = signal(this.fromCheckout);
 
   protected rename(name: string): void {
     this.state.update(current => current.kind === 'loaded' ? { ...current, profile: { ...current.profile, name } } : current);

@@ -63,7 +63,7 @@ describe('Home', () => {
       { id: 2, sku: 'GOD-OYS-DRIED-050', slug: 'dried-oyster-mushrooms-50g', name: 'Dried Oyster Mushrooms',
         description: 'Soak first.', packWeightGrams: 50, pricePaise: 13900, inStock: false },
       { id: 3, sku: 'GOD-OYS-POWDER-050', slug: 'oyster-mushroom-powder-50g', name: 'Oyster Mushroom Powder',
-        description: 'Stir into a sauce.', packWeightGrams: 50, pricePaise: 14900, inStock: true },
+        description: 'Stir into a sauce.', packWeightGrams: 50, pricePaise: 14900, inStock: true, lowStockPackets: 3 },
     ]);
     fixture.detectChanges();
 
@@ -81,7 +81,11 @@ describe('Home', () => {
     expect(Array.from(page.querySelectorAll('article img'), (img) => img.getAttribute('src'))).toEqual([
       'catalogue/fresh-oyster-200g.jpg', 'catalogue/dried-oyster-50g.jpg', 'catalogue/oyster-powder-50g.jpg',
     ]);
-    expect(page.querySelector('article button')).toBeNull();
+    expect(page.querySelector('article button')?.textContent).toContain('Add to cart');
+    const soldOut = page.querySelectorAll<HTMLButtonElement>('article button')[1];
+    expect(soldOut.textContent).toContain('Out of stock');
+    expect(soldOut.disabled).toBe(true);
+    expect(page.textContent).toContain('Only 3 packets left');
   });
 
   it('shows an error and retries into the empty state', () => {

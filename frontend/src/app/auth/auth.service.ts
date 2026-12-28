@@ -41,6 +41,8 @@ export class AuthService {
   private readonly router = inject(Router);
   private readonly token = signal<string | null>(null);
   readonly signedIn = computed(() => this.token() !== null);
+  private readonly role = signal<AccountRole | null>(null);
+  readonly customerSignedIn = computed(() => this.signedIn() && this.role() === 'CUSTOMER');
   private accountId: string | null = null;
   private csrfReady = false;
   private csrfRequest?: Observable<void>;
@@ -207,7 +209,11 @@ export class AuthService {
   }
 
   getProfile(): Observable<AccountProfile> {
-    return this.http.get<AccountProfile>(CUSTOMER_PROFILE_URL);
+    return this.http.get<AccountProfile>(CUSTOMER_PROFILE_URL).pipe(tap(profile => this.role.set(profile.role)));
+  }
+
+  activeAccountId(): string | null {
+    return this.accessToken() ? this.accountId : null;
   }
 
   clearSessionIfCurrent(token: string | null): boolean {
@@ -232,6 +238,7 @@ export class AuthService {
     if (typeof id !== 'string' || !/^\d+$/.test(id) || (expected !== null && id !== expected)) {
       throw this.changedSession();
     }
+    if (this.accountId !== id) this.role.set(null);
     this.accountId = id;
     this.browser.rememberAccount(id);
     this.token.set(response.accessToken);
