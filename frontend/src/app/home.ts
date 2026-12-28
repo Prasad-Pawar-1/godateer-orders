@@ -38,9 +38,10 @@ export class Home {
   private readonly destroy = inject(DestroyRef);
 
   protected stockLimitReached(product: Product): boolean {
-    if (!this.cart.cart.hasValue()) return false;
+    const available = product.lowStockPackets;
+    if (available == null || !this.cart.cart.hasValue()) return false;
     const line = this.cart.cart.value().items.find(item => item.productId === product.id);
-    return !!line && line.quantity >= Math.min(product.lowStockPackets ?? Infinity, line.stockQuantity);
+    return !!line && line.quantity >= available;
   }
 
   protected add(product: Product): void {

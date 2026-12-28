@@ -3,6 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { Home } from './home';
+import { CartApi } from './cart/cart-api';
 
 describe('Home', () => {
   let http: HttpTestingController;
@@ -16,6 +17,30 @@ describe('Home', () => {
   });
 
   afterEach(() => http.verify());
+
+  it('uses fresh catalogue availability after replenishment despite stale cart stock', () => {
+    const fixture = TestBed.createComponent(Home);
+    fixture.detectChanges();
+    http.expectOne('/actuator/health').flush({ status: 'UP' });
+    TestBed.inject(CartApi).cart.set({ count: 2, totalPaise: 11800, valid: true, items: [{
+      productId: 1, sku: 'FRESH-200', name: 'Mushrooms', packWeightGrams: 200, pricePaise: 5900,
+      stockQuantity: 2, active: true, quantity: 2, priceChanged: false, subtotalPaise: 11800,
+    }] });
+    const product = { id: 1, sku: 'FRESH-200', slug: 'fresh', name: 'Mushrooms', description: 'Fresh pack',
+      packWeightGrams: 200, pricePaise: 5900, inStock: true };
+    const button = () => fixture.nativeElement.querySelector('article button') as HTMLButtonElement;
+    http.expectOne('/api/products').flush([{ ...product, lowStockPackets: 2 }]);
+    fixture.detectChanges();
+    expect(button().disabled).toBe(true);
+
+    for (const lowStockPackets of [4, null]) {
+      fixture.componentInstance['retryCatalogue']();
+      http.expectOne('/api/products').flush([{ ...product, lowStockPackets }]);
+      fixture.detectChanges();
+      expect(button().disabled).toBe(false);
+      expect(button().textContent).toContain('Add to cart');
+    }
+  });
 
   it('shows loading and then displays the backend status', () => {
     const fixture = TestBed.createComponent(Home);
