@@ -3,6 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { Home } from './home';
+import { CartApi } from './cart/cart-api';
 
 describe('Home', () => {
   let http: HttpTestingController;
@@ -16,6 +17,30 @@ describe('Home', () => {
   });
 
   afterEach(() => http.verify());
+
+  it('uses fresh catalogue availability after replenishment despite stale cart stock', () => {
+    const fixture = TestBed.createComponent(Home);
+    fixture.detectChanges();
+    http.expectOne('/actuator/health').flush({ status: 'UP' });
+    TestBed.inject(CartApi).cart.set({ count: 2, totalPaise: 11800, valid: true, items: [{
+      productId: 1, sku: 'FRESH-200', name: 'Mushrooms', packWeightGrams: 200, pricePaise: 5900,
+      stockQuantity: 2, active: true, quantity: 2, priceChanged: false, subtotalPaise: 11800,
+    }] });
+    const product = { id: 1, sku: 'FRESH-200', slug: 'fresh', name: 'Mushrooms', description: 'Fresh pack',
+      packWeightGrams: 200, pricePaise: 5900, inStock: true };
+    const button = () => fixture.nativeElement.querySelector('article button') as HTMLButtonElement;
+    http.expectOne('/api/products').flush([{ ...product, lowStockPackets: 2 }]);
+    fixture.detectChanges();
+    expect(button().disabled).toBe(true);
+
+    for (const lowStockPackets of [4, null]) {
+      fixture.componentInstance['retryCatalogue']();
+      http.expectOne('/api/products').flush([{ ...product, lowStockPackets }]);
+      fixture.detectChanges();
+      expect(button().disabled).toBe(false);
+      expect(button().textContent).toContain('Add to cart');
+    }
+  });
 
   it('shows loading and then displays the backend status', () => {
     const fixture = TestBed.createComponent(Home);
@@ -63,7 +88,7 @@ describe('Home', () => {
       { id: 2, sku: 'GOD-OYS-DRIED-050', slug: 'dried-oyster-mushrooms-50g', name: 'Dried Oyster Mushrooms',
         description: 'Soak first.', packWeightGrams: 50, pricePaise: 13900, inStock: false },
       { id: 3, sku: 'GOD-OYS-POWDER-050', slug: 'oyster-mushroom-powder-50g', name: 'Oyster Mushroom Powder',
-        description: 'Stir into a sauce.', packWeightGrams: 50, pricePaise: 14900, inStock: true },
+        description: 'Stir into a sauce.', packWeightGrams: 50, pricePaise: 14900, inStock: true, lowStockPackets: 3 },
     ]);
     fixture.detectChanges();
 
@@ -81,7 +106,11 @@ describe('Home', () => {
     expect(Array.from(page.querySelectorAll('article img'), (img) => img.getAttribute('src'))).toEqual([
       'catalogue/fresh-oyster-200g.jpg', 'catalogue/dried-oyster-50g.jpg', 'catalogue/oyster-powder-50g.jpg',
     ]);
-    expect(page.querySelector('article button')).toBeNull();
+    expect(page.querySelector('article button')?.textContent).toContain('Add to cart');
+    const soldOut = page.querySelectorAll<HTMLButtonElement>('article button')[1];
+    expect(soldOut.textContent).toContain('Out of stock');
+    expect(soldOut.disabled).toBe(true);
+    expect(page.textContent).toContain('Only 3 packets left');
   });
 
   it('shows an error and retries into the empty state', () => {

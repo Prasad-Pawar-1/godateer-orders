@@ -7,6 +7,7 @@
     <nav aria-label="Main navigation">
       <a href="#catalogue">Catalogue</a>
       @if (signedIn()) {
+        @if (customerSignedIn()) { <app-cart-link /> }
         <a class="account-link" routerLink="/account">My account</a>
       } @else {
         <a routerLink="/login">Sign in</a>
@@ -18,6 +19,9 @@
 
 <main class="frame" id="catalogue" tabindex="-1">
   <h1 class="eyebrow">Godateer catalogue</h1>
+  @if (feedback(); as result) {
+    <p class="feedback" [class.error]="result.error" [attr.role]="result.error ? 'alert' : 'status'">{{ result.text }}</p>
+  }
   @let catalogue = products();
   @switch (catalogue.kind) {
     @case ('loading') {
@@ -31,7 +35,14 @@
       @if (catalogue.products.length) {
         <div class="product-grid">
           @for (product of catalogue.products; track product.id) {
-            <app-product-card [product]="product" />
+            <app-product-card [product]="product" [shopActions]="!signedIn() || customerSignedIn()">
+              @if (!signedIn() || customerSignedIn()) {
+                @let capped = stockLimitReached(product);
+                <button type="button" [disabled]="!product.inStock || pending() || capped" (click)="add(product)">
+                  {{ !product.inStock ? 'Out of stock' : capped ? 'Stock limit reached in cart' : 'Add to cart' }}
+                </button>
+              }
+            </app-product-card>
           }
         </div>
       } @else {

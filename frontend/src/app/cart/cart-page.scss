@@ -1,0 +1,4 @@
+.shop-page { box-sizing: border-box; max-inline-size: 50rem; margin-inline: auto; padding: clamp(1rem, 5vw, 3rem); }
+.shop-page nav { align-items: center; }
+.shop-page section select { display: block; inline-size: 100%; margin-block: 0.5rem; }
+dialog { max-inline-size: min(32rem, calc(100vw - 2rem)); }

@@ -26,12 +26,20 @@ const PRODUCT_PHOTOS = new Map([
           <strong>{{ item.pricePaise / 100 | currency:'INR':'symbol':'1.0-2' }}</strong>
         </div>
         <p>{{ item.description }}</p>
-        <p class="availability" [class.available]="item.inStock">{{ item.inStock ? 'In stock' : 'Out of stock' }}</p>
+        @if (item.inStock) {
+          <p class="availability" [class.available]="item.lowStockPackets == null">
+            {{ item.lowStockPackets == null ? 'In stock' : 'Only ' + item.lowStockPackets + ' packets left' }}
+          </p>
+        } @else if (!shopActions()) {
+          <p class="availability">Out of stock</p>
+        }
+        <div class="actions"><ng-content /></div>
       </div>
     </article>
   `,
 })
 export class ProductCard {
   readonly product = input.required<Product>();
+  readonly shopActions = input(false);
   protected readonly photo = computed(() => PRODUCT_PHOTOS.get(this.product().sku));
 }

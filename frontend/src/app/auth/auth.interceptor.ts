@@ -14,6 +14,7 @@ export const authInterceptor: HttpInterceptorFn = (request, next) => {
   }
   const protectedRead = request.method === 'GET' &&
     ([CUSTOMER_PROFILE_URL, '/api/admin/accounts', '/api/admin/products', '/api/admin/customers',
+      '/api/customer/cart', '/api/customer/checkout', '/api/admin/serviceable-pins',
       '/api/customer/profile', '/api/customer/addresses'].includes(url.pathname) ||
       /^\/api\/admin\/customers\/\d+$/.test(url.pathname) ||
       /^\/api\/admin\/products\/\d+\/movements$/.test(url.pathname));
@@ -27,7 +28,12 @@ export const authInterceptor: HttpInterceptorFn = (request, next) => {
     (request.method === 'DELETE' && /^\/api\/customer\/addresses\/\d+$/.test(url.pathname)) ||
     (request.method === 'PATCH' && /^\/api\/admin\/customers\/\d+\/status$/.test(url.pathname)) ||
     (request.method === 'PATCH' && /^\/api\/admin\/accounts\/\d+\/status$/.test(url.pathname));
-  if (!protectedRead && !protectedWrite) {
+  const cartWrite = (['POST', 'PUT', 'DELETE'].includes(request.method) &&
+    /^\/api\/customer\/cart\/items\/\d+$/.test(url.pathname)) ||
+    (request.method === 'DELETE' && url.pathname === '/api/customer/cart') ||
+    (request.method === 'POST' && url.pathname === '/api/admin/serviceable-pins') ||
+    (request.method === 'PATCH' && /^\/api\/admin\/serviceable-pins\/\d+$/.test(url.pathname));
+  if (!protectedRead && !protectedWrite && !cartWrite) {
     return next(request);
   }
 
@@ -39,7 +45,7 @@ export const authInterceptor: HttpInterceptorFn = (request, next) => {
     ? request.clone({ setHeaders: { Authorization: `Bearer ${accessToken}` } })
     : request;
 
-  if (protectedWrite) {
+  if (protectedWrite || cartWrite) {
     return next(withBearer(token)).pipe(tap(() => auth.assertCurrent(revision)));
   }
 

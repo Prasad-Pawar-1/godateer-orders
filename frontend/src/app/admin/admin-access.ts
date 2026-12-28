@@ -25,5 +25,5 @@ export class AdminAccess {
   protected readonly denied = this.state?.['reason'] === 'denied';
   private readonly requested = this.state?.['adminRoute'];
   protected readonly retryRoute = typeof this.requested === 'string' &&
-    ['admin/accounts', 'admin/customers', 'admin/products'].includes(this.requested) ? '/' + this.requested : '/admin';
+    ['admin/accounts', 'admin/customers', 'admin/products', 'admin/serviceable-pins'].includes(this.requested) ? '/' + this.requested : '/admin';
 }

@@ -2,7 +2,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NonNullableFormBuilder, ReactiveFormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Field } from '../ui/field';
 import { validateForm } from '../ui/form-feedback';
 import { validEmail, validPassword } from './auth-validation';
@@ -22,6 +22,7 @@ export class Login {
   private readonly sessionRestoreFailure: unknown =
     this.router.currentNavigation()?.extras.state?.['sessionRestoreFailure'];
   protected readonly pending = signal(false);
+  protected readonly cartSignIn = inject(ActivatedRoute).snapshot.queryParamMap.get('cart') === 'sign-in';
   protected readonly passwordChanged = this.router.currentNavigation()?.extras.state?.['passwordChanged'] === true;
   protected readonly errorMessage = signal(this.sessionRestoreFailure === 'changed'
     ? 'The browser session changed in another tab. Sign in to continue.'

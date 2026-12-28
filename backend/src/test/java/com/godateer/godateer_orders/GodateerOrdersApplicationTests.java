@@ -134,15 +134,16 @@ class GodateerOrdersApplicationTests {
 	void catalogueIsPublicAndListsOnlyActiveProductsInIdentityOrder() throws Exception {
 		mvc.perform(get("/api/products")).andExpect(status().isOk()).andExpect(content().json("[]"));
 		jdbc.sql("""
-				INSERT INTO public.products (sku, slug, name, description, pack_weight_grams, price_paise, active)
-				VALUES ('FIRST-200', 'first-pack', 'First pack', 'First description', 200, 7500, TRUE),
-				       ('HIDDEN-100', 'hidden-pack', 'Hidden pack', 'Hidden description', 100, 10, FALSE),
-				       ('SECOND-400', 'second-pack', 'Second pack', 'Second description', 400, 1, TRUE)
+				INSERT INTO public.products (sku, slug, name, description, pack_weight_grams, price_paise, active, stock_quantity)
+				VALUES ('FIRST-200', 'first-pack', 'First pack', 'First description', 200, 7500, TRUE, 6),
+				       ('HIDDEN-100', 'hidden-pack', 'Hidden pack', 'Hidden description', 100, 10, FALSE, 1),
+				       ('SECOND-400', 'second-pack', 'Second pack', 'Second description', 400, 1, TRUE, 0),
+				       ('LOW-200', 'low-pack', 'Low pack', 'Low description', 200, 7500, TRUE, 5)
 				""").update();
 
 		mvc.perform(get("/api/products"))
 				.andExpect(status().isOk())
-				.andExpect(jsonPath("$.length()").value(2))
+				.andExpect(jsonPath("$.length()").value(3))
 				.andExpect(jsonPath("$[0].id").isNumber())
 				.andExpect(jsonPath("$[0].sku").value("FIRST-200"))
 				.andExpect(jsonPath("$[0].slug").value("first-pack"))
@@ -150,9 +151,14 @@ class GodateerOrdersApplicationTests {
 				.andExpect(jsonPath("$[0].description").value("First description"))
 				.andExpect(jsonPath("$[0].packWeightGrams").value(200))
 				.andExpect(jsonPath("$[0].pricePaise").value(7500))
+				.andExpect(jsonPath("$[0].inStock").value(true))
+				.andExpect(jsonPath("$[0].lowStockPackets").doesNotExist())
+				.andExpect(jsonPath("$[0].stockQuantity").doesNotHaveJsonPath())
 				.andExpect(jsonPath("$[1].slug").value("second-pack"))
 				.andExpect(jsonPath("$[1].pricePaise").value(1))
-				.andExpect(jsonPath("$[1].inStock").value(false));
+				.andExpect(jsonPath("$[1].inStock").value(false))
+				.andExpect(jsonPath("$[1].lowStockPackets").doesNotExist())
+				.andExpect(jsonPath("$[2].lowStockPackets").value(5));
 	}
 
 	private static final String MANAGED_PRODUCTS = "/api/admin/products";
@@ -934,6 +940,79 @@ class GodateerOrdersApplicationTests {
 				.content("{\"enabled\":" + enabled + "}"));
 	}
 
+
+	@Test
+	void shoppingCartKeepsOwnershipAndRevalidatesPriceInventoryAndDelivery() throws Exception {
+		var owner = signInAsOwner();
+		long product = createdProduct(owner.authorization());
+		String path = "/api/customer/cart";
+		String email = newEmail();
+		long customer = verifiedAccount(email);
+		String token = accessToken(login(email, PASSWORD).andExpect(status().isOk()).andReturn());
+		String bearer = "Bearer " + token;
+		String item = path + "/items/" + product;
+		try {
+			jdbc.sql("UPDATE public.products SET active = true, stock_quantity = 10 WHERE id = :id").param("id", product).update();
+			bearerGet(path, owner.token()).andExpect(status().isForbidden());
+			mvc.perform(get(path)).andExpect(status().isUnauthorized());
+			bearerGet("/api/admin/serviceable-pins", token).andExpect(status().isForbidden());
+			staffPost(item, bearer, "{\"quantity\":1.5}").andExpect(status().isBadRequest());
+			staffPost(item, bearer, "{\"quantity\":11}").andExpect(status().isConflict())
+					.andExpect(jsonPath("$.code").value("AVAILABILITY_CHANGED"));
+			var start = new CountDownLatch(1);
+			try (var workers = Executors.newFixedThreadPool(2)) {
+				java.util.concurrent.Callable<Void> add = () -> {
+					if (!start.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("cart race did not start");
+					staffPost(item, bearer, "{\"quantity\":2}").andExpect(status().isOk());
+					return null;
+				};
+				var a = workers.submit(add);
+				var b = workers.submit(add);
+				start.countDown();
+				a.get(15, TimeUnit.SECONDS);
+				b.get(15, TimeUnit.SECONDS);
+			}
+			bearerGet(path, token).andExpect(status().isOk()).andExpect(jsonPath("$.items.length()").value(1))
+					.andExpect(jsonPath("$.count").value(4)).andExpect(jsonPath("$.totalPaise").value(35800))
+					.andExpect(jsonPath("$.items[0].stockQuantity").value(10));
+			jdbc.sql("UPDATE public.products SET price_paise = 9000 WHERE id = :id").param("id", product).update();
+			bearerGet(path, token).andExpect(jsonPath("$.items[0].priceChanged").value(true)).andExpect(jsonPath("$.valid").value(false));
+			mvc.perform(withCsrf(put(item)).header("Authorization", bearer).contentType(MediaType.APPLICATION_JSON)
+					.content("{\"quantity\":4,\"expectedPricePaise\":8950}")).andExpect(status().isConflict());
+			mvc.perform(withCsrf(put(item)).header("Authorization", bearer).contentType(MediaType.APPLICATION_JSON)
+					.content("{\"quantity\":4,\"expectedPricePaise\":9000}")).andExpect(status().isOk())
+					.andExpect(jsonPath("$.totalPaise").value(36000));
+			String other = newEmail();
+			verifiedAccount(other);
+			String otherToken = accessToken(login(other, PASSWORD).andExpect(status().isOk()).andReturn());
+			bearerGet(path, otherToken).andExpect(jsonPath("$.count").value(0));
+			String address = """
+					{"label":"Home","recipientName":"Recipient","contactNumber":"9876543210","line1":"House 1",
+					"locality":"Nashik","district":"Nashik","state":"Maharashtra","pinCode":"422009"}
+					""";
+			var created = staffPost("/api/customer/addresses", bearer, address).andExpect(status().isCreated()).andReturn();
+			long addressId = new JsonMapper().readTree(created.getResponse().getContentAsString()).get("id").asLong();
+			String checkout = "/api/customer/checkout?addressId=" + addressId;
+			bearerGet(checkout, otherToken).andExpect(status().isNotFound());
+			bearerGet(checkout, token).andExpect(jsonPath("$.ready").value(false));
+			staffPost("/api/admin/serviceable-pins", owner.authorization(), "{\"pinCode\":\"422009\"}").andExpect(status().isCreated());
+			bearerGet("/api/customer/checkout", token).andExpect(jsonPath("$.ready").value(true))
+					.andExpect(jsonPath("$.selectedAddressId").value(addressId)).andExpect(jsonPath("$.totalPaise").value(36000))
+					.andExpect(jsonPath("$.deliveryPaise").value(0));
+			bearerGet(checkout, token).andExpect(jsonPath("$.ready").value(true));
+			jdbc.sql("UPDATE public.products SET stock_quantity = 1 WHERE id = :id").param("id", product).update();
+			bearerGet(checkout, token).andExpect(jsonPath("$.ready").value(false))
+					.andExpect(jsonPath("$.cart.items[0].active").value(true));
+			jdbc.sql("UPDATE public.products SET active = false WHERE id = :id").param("id", product).update();
+			bearerGet(checkout, token).andExpect(jsonPath("$.ready").value(false))
+					.andExpect(jsonPath("$.cart.items[0].active").value(false))
+					.andExpect(jsonPath("$.cart.items[0].quantity").value(4));
+		} finally {
+			jdbc.sql("DELETE FROM public.customer_cart_items WHERE customer_id = :id").param("id", customer).update();
+			jdbc.sql("DELETE FROM public.serviceable_pins WHERE pin_code = '422009'").update();
+			deleteTestProduct(product);
+		}
+	}
 
 	private ResultActions staffPost(String path, String authorization, String body) throws Exception {
 		return mvc.perform(withCsrf(post(path)).header("Authorization", authorization)
