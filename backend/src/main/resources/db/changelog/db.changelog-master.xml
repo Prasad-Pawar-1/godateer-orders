@@ -49,4 +49,7 @@
     <changeSet id="add-product-inventory" author="godateer">
         <sqlFile path="db/changelog/add-product-inventory.sql"/>
     </changeSet>
+    <changeSet id="add-customer-management" author="godateer">
+        <sqlFile path="db/changelog/add-customer-management.sql"/>
+    </changeSet>
 </databaseChangeLog>

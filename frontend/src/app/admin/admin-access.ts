@@ -23,5 +23,7 @@ import { Router, RouterLink } from '@angular/router';
 export class AdminAccess {
   private readonly state = inject(Router).currentNavigation()?.extras.state;
   protected readonly denied = this.state?.['reason'] === 'denied';
-  protected readonly retryRoute = this.state?.['ownerOnly'] === true ? '/admin/accounts' : '/admin';
+  private readonly requested = this.state?.['adminRoute'];
+  protected readonly retryRoute = typeof this.requested === 'string' &&
+    ['admin/accounts', 'admin/customers', 'admin/products'].includes(this.requested) ? '/' + this.requested : '/admin';
 }

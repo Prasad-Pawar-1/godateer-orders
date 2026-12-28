@@ -13,13 +13,19 @@ export const authInterceptor: HttpInterceptorFn = (request, next) => {
     return next(request);
   }
   const protectedRead = request.method === 'GET' &&
-    ([CUSTOMER_PROFILE_URL, '/api/admin/accounts', '/api/admin/products'].includes(url.pathname) ||
+    ([CUSTOMER_PROFILE_URL, '/api/admin/accounts', '/api/admin/products', '/api/admin/customers',
+      '/api/customer/profile', '/api/customer/addresses'].includes(url.pathname) ||
+      /^\/api\/admin\/customers\/\d+$/.test(url.pathname) ||
       /^\/api\/admin\/products\/\d+\/movements$/.test(url.pathname));
   const protectedWrite = (request.method === 'POST' &&
-    (['/api/admin/accounts', '/api/admin/products'].includes(url.pathname) ||
+    (['/api/admin/accounts', '/api/admin/products', '/api/customer/password', '/api/customer/addresses'].includes(url.pathname) ||
       /^\/api\/admin\/accounts\/\d+\/resend$/.test(url.pathname) ||
       /^\/api\/admin\/products\/\d+\/adjustments$/.test(url.pathname))) ||
     (request.method === 'PUT' && /^\/api\/admin\/products\/\d+$/.test(url.pathname)) ||
+    (request.method === 'PUT' && (url.pathname === '/api/customer/profile' ||
+      /^\/api\/customer\/addresses\/\d+(?:\/default)?$/.test(url.pathname))) ||
+    (request.method === 'DELETE' && /^\/api\/customer\/addresses\/\d+$/.test(url.pathname)) ||
+    (request.method === 'PATCH' && /^\/api\/admin\/customers\/\d+\/status$/.test(url.pathname)) ||
     (request.method === 'PATCH' && /^\/api\/admin\/accounts\/\d+\/status$/.test(url.pathname));
   if (!protectedRead && !protectedWrite) {
     return next(request);

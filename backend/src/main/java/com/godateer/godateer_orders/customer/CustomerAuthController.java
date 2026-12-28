@@ -2,6 +2,7 @@ package com.godateer.godateer_orders.customer;
 
 import java.time.Duration;
 import java.time.Instant;
+import com.godateer.godateer_orders.observability.BusinessEvents;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
@@ -56,6 +57,9 @@ class CustomerAuthController {
     ResponseEntity<?> login(@RequestBody LoginRequest request,
             @CookieValue(name = REFRESH_COOKIE, required = false) String previousToken) {
         var result = login.login(textValue(request.email()), textValue(request.password()), previousToken);
+        if (result.outcome() == CustomerLoginService.Outcome.INVALID_CREDENTIALS) {
+            BusinessEvents.security("login_rejected");
+        }
         return switch (result.outcome()) {
             case AUTHENTICATED -> sessionResponse(result.tokens());
             case INVALID_INPUT -> badRequest("Enter a valid email and password.");

@@ -22,6 +22,8 @@ import java.util.concurrent.TimeUnit;
 
 import com.godateer.godateer_orders.customer.AdminInvitationSender;
 import com.godateer.godateer_orders.customer.CustomerRegistrationService;
+import com.godateer.godateer_orders.customer.PasswordChangeSender;
+import com.godateer.godateer_orders.customer.PasswordResetSender;
 import com.godateer.godateer_orders.customer.SuperAdminProvisioningService;
 import com.godateer.godateer_orders.customer.VerificationEmailSender;
 import jakarta.servlet.Filter;
@@ -65,6 +67,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -89,6 +92,12 @@ class GodateerOrdersApplicationTests {
 
 	@Autowired
 	private CapturingInvitations invitations;
+
+	@Autowired
+	private CapturingResets resets;
+
+	@Autowired
+	private CapturingPasswordChanges passwordChanges;
 
 	@Autowired
 	private TransactionTemplate transactions;
@@ -220,9 +229,10 @@ class GodateerOrdersApplicationTests {
 					""").andExpect(status().isBadRequest());
 			jdbc.sql("ALTER TABLE public.stock_movements ADD CONSTRAINT test_reject_movement CHECK (reason <> 'Rollback probe')").update();
 			try {
-				assertThrows(jakarta.servlet.ServletException.class, () -> stock(id, owner.authorization(), """
+				stock(id, owner.authorization(), """
 						{"type":"ADD","quantity":2,"reason":"Rollback probe"}
-						"""));
+						""").andExpect(status().isInternalServerError())
+						.andExpect(jsonPath("$.detail").value("An unexpected error occurred."));
 			} finally {
 				jdbc.sql("ALTER TABLE public.stock_movements DROP CONSTRAINT test_reject_movement").update();
 			}
@@ -335,6 +345,16 @@ class GodateerOrdersApplicationTests {
 	@TestConfiguration(proxyBeanMethods = false)
 	static class MailConfiguration {
 		@Bean
+		CapturingPasswordChanges passwordChangeSender(JdbcClient jdbc) {
+			return new CapturingPasswordChanges(jdbc);
+		}
+
+		@Bean
+		CapturingResets passwordResetSender(JdbcClient jdbc) {
+			return new CapturingResets(jdbc);
+		}
+
+		@Bean
 		CapturingInvitations adminInvitationSender(JdbcClient jdbc) {
 			return new CapturingInvitations(jdbc);
 		}
@@ -348,6 +368,218 @@ class GodateerOrdersApplicationTests {
 		AuthorizationFixture authorizationFixture() {
 			return new AuthorizationFixture();
 		}
+	}
+
+	static class CapturingPasswordChanges implements PasswordChangeSender {
+		private final JdbcClient jdbc;
+		private final ConcurrentHashMap<String, BlockingQueue<Notice>> deliveries = new ConcurrentHashMap<>();
+		private final java.util.Set<String> failing = ConcurrentHashMap.newKeySet();
+
+		CapturingPasswordChanges(JdbcClient jdbc) { this.jdbc = jdbc; }
+
+		@Override
+		public void send(String recipient, Instant changedAt) {
+			long version = jdbc.sql("SELECT auth_version FROM public.customer_accounts WHERE email = :email")
+					.param("email", recipient).query(Long.class).single();
+			deliveries.computeIfAbsent(recipient, ignored -> new LinkedBlockingQueue<>()).add(new Notice(changedAt, version));
+			if (failing.contains(recipient)) throw new IllegalStateException("Simulated SMTP failure");
+		}
+
+		Notice await(String email, long milliseconds) throws InterruptedException {
+			return deliveries.computeIfAbsent(email, ignored -> new LinkedBlockingQueue<>()).poll(milliseconds, TimeUnit.MILLISECONDS);
+		}
+
+		record Notice(Instant changedAt, long version) {}
+	}
+
+	static class CapturingResets implements PasswordResetSender {
+		private final JdbcClient jdbc;
+		private final ConcurrentHashMap<String, BlockingQueue<URI>> links = new ConcurrentHashMap<>();
+
+		CapturingResets(JdbcClient jdbc) { this.jdbc = jdbc; }
+
+		@Override
+		public void send(String recipient, URI link) {
+			var committed = jdbc.sql("""
+					SELECT EXISTS (SELECT 1 FROM public.customer_password_resets r
+					JOIN public.customer_accounts a ON a.id = r.customer_id WHERE a.email = :email)
+					""").param("email", recipient).query(Boolean.class).single();
+			if (committed) links.computeIfAbsent(recipient, ignored -> new LinkedBlockingQueue<>()).add(link);
+		}
+
+		String awaitToken(String email) throws Exception {
+			URI link = links.computeIfAbsent(email, ignored -> new LinkedBlockingQueue<>()).poll(10, TimeUnit.SECONDS);
+			assertThat(link).as("password reset delivered after commit").isNotNull();
+			assertThat(link.getPath()).isEqualTo("/reset-password");
+			return link.getFragment();
+		}
+	}
+
+	@Test
+	void passwordChangeNotifiesAfterCommitAndDeliveryFailureDoesNotUndoRevocation() throws Exception {
+		String email = newEmail();
+		verifiedAccount(email);
+		var original = login(email, PASSWORD).andExpect(status().isOk()).andReturn();
+		String bearer = "Bearer " + accessToken(original);
+		var json = new JsonMapper();
+		String nextPassword = "replacement password with trailing space ";
+		String correct = json.writeValueAsString(java.util.Map.of("currentPassword", PASSWORD, "newPassword", nextPassword));
+		String wrong = json.writeValueAsString(java.util.Map.of("currentPassword", "wrong password", "newPassword", nextPassword));
+
+		staffPost("/api/customer/password", bearer, wrong).andExpect(status().isBadRequest());
+		assertThat(passwordChanges.await(email, 250)).isNull();
+
+		transactions.executeWithoutResult(tx -> {
+			try {
+				staffPost("/api/customer/password", bearer, correct).andExpect(status().isNoContent());
+				tx.setRollbackOnly();
+			} catch (Exception failure) {
+				throw new IllegalStateException(failure);
+			}
+		});
+		assertThat(passwordChanges.await(email, 250)).isNull();
+		bearerGet("/api/auth/me", accessToken(original)).andExpect(status().isOk());
+
+		passwordChanges.failing.add(email);
+		Instant before = Instant.now();
+		staffPost("/api/customer/password", bearer, correct).andExpect(status().isNoContent());
+		var notice = passwordChanges.await(email, 5000);
+		assertThat(notice).isNotNull();
+		assertThat(notice.version()).isEqualTo(1L);
+		assertThat(notice.changedAt()).isBetween(before, Instant.now());
+		bearerGet("/api/auth/me", accessToken(original)).andExpect(status().isUnauthorized());
+		refresh(assertRefreshCookie(original)).andExpect(status().isUnauthorized());
+		login(email, nextPassword).andExpect(status().isOk());
+	}
+
+	@Test
+	void customerManagementScopesStaffStatusChangesAndRevokesAccess() throws Exception {
+		var owner = signInAsOwner();
+		String email = newEmail();
+		long id = verifiedAccount(email);
+		var signedIn = login(email, PASSWORD).andExpect(status().isOk()).andReturn();
+		String token = accessToken(signedIn);
+		String path = "/api/admin/customers";
+		bearerGet(path, token).andExpect(status().isForbidden());
+		bearerGet("/api/customer/profile", owner.token()).andExpect(status().isForbidden());
+		bearerGet(path + "?query=" + email + "&verification=VERIFIED", owner.token())
+				.andExpect(status().isOk()).andExpect(jsonPath("$.items[0].id").value(id))
+				.andExpect(jsonPath("$.items[0].registeredAt").isNotEmpty());
+		mvc.perform(withCsrf(patch(path + "/" + owner.id() + "/status")).header("Authorization", owner.authorization())
+				.contentType(MediaType.APPLICATION_JSON).content("{\"enabled\":false}")).andExpect(status().isNotFound());
+		try {
+			mvc.perform(withCsrf(patch(path + "/" + id + "/status")).header("Authorization", owner.authorization())
+					.contentType(MediaType.APPLICATION_JSON).content("{\"enabled\":false}")).andExpect(status().isNoContent());
+			bearerGet("/api/auth/me", token).andExpect(status().isUnauthorized());
+			refresh(assertRefreshCookie(signedIn)).andExpect(status().isUnauthorized());
+			assertThat(jdbc.sql("SELECT actor_id FROM public.customer_status_changes WHERE customer_id = :id")
+					.param("id", id).query(Long.class).single()).isEqualTo(owner.id());
+		} finally {
+			jdbc.sql("DELETE FROM public.customer_status_changes WHERE customer_id = :id").param("id", id).update();
+		}
+	}
+
+	@Test
+	void customerOwnershipAndConcurrentAddressUpdatesKeepOneDefault() throws Exception {
+		String first = newEmail();
+		long ownerId = verifiedAccount(first);
+		String other = newEmail();
+		long otherId = verifiedAccount(other);
+		var login = login(first, PASSWORD).andExpect(status().isOk()).andReturn();
+		String bearer = "Bearer " + accessToken(login);
+		String otherToken = accessToken(login(other, PASSWORD).andExpect(status().isOk()).andReturn());
+		mvc.perform(withCsrf(put("/api/customer/profile")).header("Authorization", bearer).contentType(MediaType.APPLICATION_JSON)
+				.content("{\"name\":\"Updated Customer\",\"contactNumber\":\"9876543210\",\"accountId\":" + otherId + "}"))
+				.andExpect(status().isOk()).andExpect(jsonPath("$.name").value("Updated Customer"));
+		bearerGet("/api/customer/profile", otherToken).andExpect(status().isOk()).andExpect(jsonPath("$.name").value("Customer"));
+		String address = """
+				{"label":"Home","recipientName":"Recipient","contactNumber":"9876543210","line1":"House 12",
+				"locality":"Nashik","district":"Nashik","state":"Maharashtra","pinCode":"422001"}
+				""";
+		String path = "/api/customer/addresses";
+		try (var workers = Executors.newFixedThreadPool(2)) {
+			var start = new CountDownLatch(1);
+			java.util.concurrent.Callable<Long> create = () -> {
+				if (!start.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Address race did not start");
+				var response = staffPost(path, bearer, address).andExpect(status().isCreated()).andReturn();
+				return new JsonMapper().readTree(response.getResponse().getContentAsString()).get("id").asLong();
+			};
+			var a = workers.submit(create);
+			var b = workers.submit(create);
+			start.countDown();
+			long aId = a.get(15, TimeUnit.SECONDS);
+			long bId = b.get(15, TimeUnit.SECONDS);
+			assertThat(jdbc.sql("SELECT count(*) FROM public.customer_addresses WHERE customer_id = :owner AND is_default")
+					.param("owner", ownerId).query(Long.class).single()).isEqualTo(1);
+			bearerGet(path, otherToken).andExpect(status().isOk()).andExpect(content().json("[]"));
+			mvc.perform(withCsrf(put(path + "/" + aId)).header("Authorization", "Bearer " + otherToken)
+					.contentType(MediaType.APPLICATION_JSON).content(address)).andExpect(status().isNotFound());
+			mvc.perform(withCsrf(put(path + "/" + aId + "/default")).header("Authorization", "Bearer " + otherToken))
+					.andExpect(status().isNotFound());
+			mvc.perform(withCsrf(delete(path + "/" + aId)).header("Authorization", "Bearer " + otherToken))
+					.andExpect(status().isNotFound());
+			mvc.perform(withCsrf(put(path + "/" + aId + "/default")).header("Authorization", bearer)).andExpect(status().isNoContent());
+			mvc.perform(withCsrf(delete(path + "/" + aId)).header("Authorization", bearer)).andExpect(status().isNoContent());
+			bearerGet(path, accessToken(login)).andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(bId))
+					.andExpect(jsonPath("$[0].isDefault").value(true));
+		}
+	}
+
+	@Test
+	void customerPasswordsChangeAndResetRevokeSessionsAndRejectReusedOrExpiredLinks() throws Exception {
+		String email = newEmail();
+		long id = verifiedAccount(email);
+		var original = login(email, PASSWORD).andExpect(status().isOk()).andReturn();
+		String replacement = "a changed password with spaces ";
+		String changedBody = new JsonMapper().writeValueAsString(java.util.Map.of("currentPassword", PASSWORD, "newPassword", replacement));
+		staffPost("/api/customer/password", "Bearer " + accessToken(original), changedBody).andExpect(status().isNoContent());
+		bearerGet("/api/auth/me", accessToken(original)).andExpect(status().isUnauthorized());
+		refresh(assertRefreshCookie(original)).andExpect(status().isUnauthorized());
+		var changed = login(email, replacement).andExpect(status().isOk()).andReturn();
+
+		mvc.perform(post("/api/auth/forgot-password").contentType(MediaType.APPLICATION_JSON)
+				.content(new JsonMapper().writeValueAsString(java.util.Map.of("email", email))))
+				.andExpect(status().isForbidden());
+		var accepted = requestPasswordReset(email);
+		assertThat(accepted).isEqualTo(requestPasswordReset(newEmail()));
+		String expired = resets.awaitToken(email);
+		jdbc.sql("""
+				UPDATE public.customer_password_resets SET issued_at = clock_timestamp() - interval '40 minutes',
+				    expires_at = clock_timestamp() - interval '10 minutes' WHERE customer_id = :id
+				""").param("id", id).update();
+		String newPassword = "the recovered secret password ";
+		submitPasswordReset(expired, newPassword).andExpect(status().isBadRequest());
+		requestPasswordReset(email);
+		String token = resets.awaitToken(email);
+		submitPasswordReset(expired, newPassword).andExpect(status().isBadRequest());
+		var start = new CountDownLatch(1);
+		try (var workers = Executors.newFixedThreadPool(2)) {
+			java.util.concurrent.Callable<Integer> reset = () -> {
+				if (!start.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("Reset race did not start");
+				return submitPasswordReset(token, newPassword).andReturn().getResponse().getStatus();
+			};
+			var first = workers.submit(reset);
+			var second = workers.submit(reset);
+			start.countDown();
+			assertThat(List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS)))
+					.containsExactlyInAnyOrder(204, 400);
+		}
+		submitPasswordReset(token, newPassword).andExpect(status().isBadRequest());
+		bearerGet("/api/auth/me", accessToken(changed)).andExpect(status().isUnauthorized());
+		refresh(assertRefreshCookie(changed)).andExpect(status().isUnauthorized());
+		login(email, replacement).andExpect(status().isUnauthorized());
+		login(email, newPassword).andExpect(status().isOk());
+	}
+
+	private String requestPasswordReset(String email) throws Exception {
+		return mvc.perform(withCsrf(post("/api/auth/forgot-password")).contentType(MediaType.APPLICATION_JSON)
+				.content(new JsonMapper().writeValueAsString(java.util.Map.of("email", email))))
+				.andExpect(status().isAccepted()).andReturn().getResponse().getContentAsString();
+	}
+
+	private ResultActions submitPasswordReset(String token, String password) throws Exception {
+		return mvc.perform(withCsrf(post("/api/auth/reset-password")).contentType(MediaType.APPLICATION_JSON)
+				.content(new JsonMapper().writeValueAsString(java.util.Map.of("token", token, "newPassword", password))));
 	}
 
 	static class CapturingInvitations implements AdminInvitationSender {

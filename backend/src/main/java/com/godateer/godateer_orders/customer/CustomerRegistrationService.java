@@ -2,6 +2,7 @@ package com.godateer.godateer_orders.customer;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import com.godateer.godateer_orders.observability.BusinessEvents;
 
 import jakarta.validation.Validator;
 import jakarta.validation.constraints.Email;
@@ -51,6 +52,7 @@ public class CustomerRegistrationService {
             return Outcome.DUPLICATE_EMAIL;
         }
         verification.issue(accountId.getAsLong(), trimmedEmail);
+        BusinessEvents.committed("customer_registered", "account", accountId.getAsLong());
         return Outcome.REGISTERED;
     }
 

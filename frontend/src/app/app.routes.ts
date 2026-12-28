@@ -11,6 +11,12 @@ export const routes: Routes = [
     loadComponent: () => import('./admin/admin-access').then(module => module.AdminAccess),
   },
   {
+    path: 'admin/customers',
+    title: 'Customers | Godateer Orders',
+    canActivate: [adminGuard],
+    loadComponent: () => import('./admin/admin-customers').then(module => module.AdminCustomers),
+  },
+  {
     path: 'admin/products',
     title: 'Manage Products | Godateer Orders',
     canActivate: [adminGuard],
@@ -33,6 +39,17 @@ export const routes: Routes = [
     path: 'accept-invitation',
     title: 'Accept Invitation | Godateer Orders',
     loadComponent: () => import('./admin/accept-invitation').then(module => module.AcceptInvitation),
+  },
+  {
+    path: 'forgot-password',
+    title: 'Forgot Password | Godateer Orders',
+    loadComponent: () => import('./auth/password-recovery').then(module => module.PasswordRecovery),
+  },
+  {
+    path: 'reset-password',
+    title: 'Reset Password | Godateer Orders',
+    data: { resetPassword: true },
+    loadComponent: () => import('./auth/password-recovery').then(module => module.PasswordRecovery),
   },
   {
     path: 'login',

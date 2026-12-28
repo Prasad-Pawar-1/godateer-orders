@@ -26,6 +26,7 @@ export class Field {
   readonly hint = input('');
   readonly messages = input<Record<string, string>>({});
   private readonly element = contentChild(FormControlName, { read: ElementRef<HTMLElement> });
+  private readonly formControl = contentChild(FormControlName);
   private readonly renderer = inject(Renderer2);
   private readonly changes = toSignal(toObservable(this.control).pipe(
     switchMap(control => control.events.pipe(startWith(null))),
@@ -47,6 +48,8 @@ export class Field {
       const id = this.fieldId();
       const invalid = !!this.error();
       this.renderer.setAttribute(field, 'id', id);
+      const controlName = this.formControl()?.name;
+      if (controlName != null) this.renderer.setAttribute(field, 'data-form-control', String(controlName));
       this.renderer.setAttribute(field, 'aria-invalid', String(invalid));
       if (this.required()) this.renderer.setAttribute(field, 'aria-required', 'true');
       const description = [this.hint() ? `${id}-hint` : '', invalid ? `${id}-error` : ''].filter(Boolean).join(' ');

@@ -219,6 +219,14 @@ export class AuthService {
     return true;
   }
 
+  endChangedCredentials(revision: number): void {
+    this.assertCurrent(revision);
+    this.token.set(null);
+    this.accountId = null;
+    this.browser.rememberAccount(null);
+    this.browser.publishChange();
+  }
+
   private storeAccess(response: AccessTokenResponse, expected: string | null = null): void {
     const id = response.accountId === undefined ? this.tokenSubject(response.accessToken) : response.accountId;
     if (typeof id !== 'string' || !/^\d+$/.test(id) || (expected !== null && id !== expected)) {

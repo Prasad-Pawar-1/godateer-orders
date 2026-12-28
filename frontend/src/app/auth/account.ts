@@ -3,6 +3,7 @@ import { ChangeDetectionStrategy, Component, DestroyRef, inject, OnInit, signal 
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router, RouterLink } from '@angular/router';
 import { AccountProfile, AuthService } from './auth.service';
+import { CustomerSettings } from '../customer/customer-settings';
 
 type ProfileState =
   | { kind: 'loading' }
@@ -11,7 +12,7 @@ type ProfileState =
 
 @Component({
   selector: 'app-account',
-  imports: [RouterLink],
+  imports: [RouterLink, CustomerSettings],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: './auth-form.scss',
   template: `
@@ -36,6 +37,13 @@ type ProfileState =
           </dl>
           @if (current.profile.role === 'ADMIN' || current.profile.role === 'SUPER_ADMIN') {
             <a routerLink="/admin">Admin dashboard</a>
+          }
+          @if (current.profile.role === 'CUSTOMER') {
+            <button type="button" class="secondary" [attr.aria-expanded]="showSettings()" aria-controls="customer-settings"
+              (click)="showSettings.set(!showSettings())">{{ showSettings() ? 'Hide' : 'Manage' }} profile and addresses</button>
+            <div id="customer-settings">
+              @if (showSettings()) { <app-customer-settings (profileChanged)="rename($event)" /> }
+            </div>
           }
         }
         @case ('error') {
@@ -62,6 +70,11 @@ export class Account implements OnInit {
   protected readonly state = signal<ProfileState>({ kind: 'loading' });
   protected readonly signOutPending = signal(false);
   protected readonly signOutError = signal('');
+  protected readonly showSettings = signal(false);
+
+  protected rename(name: string): void {
+    this.state.update(current => current.kind === 'loaded' ? { ...current, profile: { ...current.profile, name } } : current);
+  }
 
   ngOnInit(): void {
     this.loadProfile();

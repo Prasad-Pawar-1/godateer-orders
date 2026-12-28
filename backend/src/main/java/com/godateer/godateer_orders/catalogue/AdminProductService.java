@@ -5,6 +5,7 @@ import java.math.RoundingMode;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import com.godateer.godateer_orders.observability.BusinessEvents;
 
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
@@ -40,7 +41,9 @@ class AdminProductService {
         int grams = wholeNumber(body.packWeightGrams(), 1, "Pack weight");
         var values = values(body.name(), body.description(), body.price(), false);
         try {
-            return products.create(sku, sku.toLowerCase(Locale.ROOT), grams, values);
+            var product = products.create(sku, sku.toLowerCase(Locale.ROOT), grams, values);
+            BusinessEvents.committed("product_created", "product", product.id());
+            return product;
         } catch (DuplicateKeyException duplicate) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "The SKU or its catalogue slug already exists.");
         }
@@ -51,9 +54,14 @@ class AdminProductService {
         if (body.active() == null) throw bad("Provide the active status.");
         Integer expectedWeight = body.packWeightGrams() == null ? null : wholeNumber(body.packWeightGrams(), 1, "Pack weight");
         var values = values(body.name(), body.description(), body.price(), body.active());
-        return products.update(id, expectedWeight, values).orElseThrow(() -> products.exists(id)
-                ? new ResponseStatusException(HttpStatus.CONFLICT, "Pack weight cannot change. Create a new SKU for a different pack size.")
-                : missing());
+        var previous = products.lockEditState(id).orElseThrow(this::missing);
+        if (expectedWeight != null && expectedWeight != previous.packWeightGrams()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Pack weight cannot change. Create a new SKU for a different pack size.");
+        }
+        var updated = products.update(id, values).orElseThrow(this::missing);
+        if (previous.pricePaise() != updated.pricePaise()) BusinessEvents.committed("product_price_changed", "product", id);
+        if (previous.active() != updated.active()) BusinessEvents.committed("product_availability_changed", "product", id);
+        return updated;
     }
 
     private AdminProductRepository.ProductValues values(String name, String description, BigDecimal price, boolean active) {
@@ -85,7 +93,9 @@ class AdminProductService {
         if (next < 0 || next > Integer.MAX_VALUE || next == previous) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Stock must change and remain within the supported range.");
         }
-        return products.changeStock(id, actor, body.type().name(), previous, (int) next, reason);
+        var movement = products.changeStock(id, actor, body.type().name(), previous, (int) next, reason);
+        BusinessEvents.inventoryAdjusted(id, movement.id());
+        return movement;
     }
 
     AdminProductRepository.Page<AdminProductRepository.Movement> history(long id, int page, int size) {

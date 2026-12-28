@@ -1,7 +1,6 @@
 package com.godateer.godateer_orders.catalogue;
 
 import java.math.BigDecimal;
-import java.sql.Types;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -45,13 +44,18 @@ class AdminProductRepository {
                 .query(Product.class).single();
     }
 
-    Optional<Product> update(long id, Integer expectedWeight, ProductValues values) {
+    Optional<EditState> lockEditState(long id) {
+        return jdbc.sql("""
+                SELECT pack_weight_grams, price_paise, active FROM public.products WHERE id = :id FOR UPDATE
+                """).param("id", id).query(EditState.class).optional();
+    }
+
+    Optional<Product> update(long id, ProductValues values) {
         return bind(jdbc.sql("""
                 UPDATE public.products SET name = :name, description = :description,
                     price_paise = :price, active = :active, updated_at = statement_timestamp()
-                WHERE id = :id AND (:expectedWeight IS NULL OR pack_weight_grams = :expectedWeight)
-                RETURNING
-                """ + COLUMNS).param("id", id).param("expectedWeight", expectedWeight, Types.INTEGER), values)
+                WHERE id = :id RETURNING
+                """ + COLUMNS).param("id", id), values)
                 .query(Product.class).optional();
     }
 
@@ -93,6 +97,7 @@ class AdminProductRepository {
         return new Page<>(items, page, size, total);
     }
 
+    record EditState(int packWeightGrams, int pricePaise, boolean active) {}
     record ProductValues(String name, String description, BigDecimal pricePaise, boolean active) {}
     record Product(long id, String sku, String slug, String name, String description, int packWeightGrams,
             int pricePaise, boolean active, int stockQuantity, OffsetDateTime createdAt, OffsetDateTime updatedAt) {}
