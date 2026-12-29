@@ -67,6 +67,11 @@ export class BrowserSession {
     return this.stale;
   }
 
+  hasSessionHistory(): boolean {
+    this.revision();
+    return this.marker !== '' || this.stale || this.accountHint() !== null;
+  }
+
   accountHint(): string | null {
     try {
       return this.window?.sessionStorage.getItem(TAB_ACCOUNT) ?? null;

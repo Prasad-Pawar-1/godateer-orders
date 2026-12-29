@@ -1,0 +1,100 @@
+<main class="order-page">
+  <nav class="account-actions" aria-label="Orders">
+    <a [routerLink]="staff ? '/admin' : '/account'">{{ staff ? 'Staff dashboard' : 'My account' }}</a>
+    @if (id) { <a [routerLink]="base">Back to orders</a> }
+  </nav>
+  <h1>{{ id ? 'Order details' : staff ? 'Manage orders' : 'My orders' }}</h1>
+  @if (notice()) { <p role="status" class="feedback">{{ notice() }}</p> }
+  @if (error() && !target()) { <p role="alert" class="error feedback">{{ error() }}</p> }
+  @if (!id) {
+    @if (staff) {
+      <form class="account-section account-fields" [formGroup]="filters" (ngSubmit)="search($event)" novalidate>
+        <app-field label="Order number, customer name or email" fieldId="order-search" [control]="filters.controls.query"
+          [messages]="{ maxlength: 'Enter at most 254 characters.' }"><input formControlName="query" type="search"></app-field>
+        <label>Status <select formControlName="status"><option value="">All</option>
+          @for (status of statuses; track status) { <option [value]="status">{{ label(status) }}</option> }
+        </select></label>
+        <label>From <input type="date" formControlName="from"></label>
+        <label>Through <input type="date" formControlName="to"></label>
+        <label>Order date <select formControlName="direction"><option value="desc">Newest first</option><option value="asc">Oldest first</option></select></label>
+        <button type="submit">Apply filters</button>
+      </form>
+    }
+    @if (orders.isLoading()) { <p role="status">Loading orders…</p> }
+    @else if (orders.error()) { <p role="alert">Could not load orders.</p><button (click)="orders.reload()">Try again</button> }
+    @else if (orders.hasValue()) {
+      @for (row of orders.value().items; track row.id) {
+        <article class="account-section">
+          <h2><a [routerLink]="[base, row.id]">{{ row.orderNumber }}</a></h2>
+          <p>{{ row.createdAt | date:'medium' }} · {{ row.totalPaise / 100 | currency:'INR' }}</p>
+          <p>{{ label(row.status) }} · Cash on delivery · {{ label(row.paymentStatus) }}</p>
+          @if (staff) { <p>{{ row.customerName }}</p> }
+        </article>
+      } @empty { <p>No orders found.</p> }
+      <nav class="account-actions" aria-label="Order pages">
+        <button [disabled]="query().page === 0" (click)="page(-1)">Previous</button>
+        <span>Page {{ query().page + 1 }}</span>
+        <button [disabled]="!orders.value().hasNext" (click)="page(1)">Next</button>
+      </nav>
+    }
+  } @else if (detail.isLoading()) { <p role="status">Loading order…</p> }
+  @else if (detail.error()) { <p role="alert">Could not load this order.</p><button (click)="detail.reload()">Try again</button> }
+  @else if (detail.hasValue()) {
+    @let order = detail.value();
+    <section class="account-section">
+      <h2>{{ order.summary.orderNumber }} <small class="order-status">{{ label(order.summary.status) }}</small></h2>
+      @if (order.summary.status === 'PLACED') { <p>Order received. Awaiting staff confirmation.</p> }
+      <p>{{ order.summary.createdAt | date:'medium' }} · Cash on delivery · {{ label(order.summary.paymentStatus) }}</p>
+      @if (staff) { <p>Customer: {{ order.summary.customerName }}</p> }
+      <h3>Purchased packets</h3>
+      <ul>
+        @for (item of order.items; track item.sku) {
+          <li>{{ item.name }}, {{ item.packWeightGrams }} g ({{ item.sku }}) · {{ item.quantity }} ×
+            {{ item.unitPricePaise / 100 | currency:'INR' }} · {{ item.subtotalPaise / 100 | currency:'INR' }}</li>
+        }
+      </ul>
+      <p>Subtotal {{ order.summary.subtotalPaise / 100 | currency:'INR' }} ·
+        Delivery {{ order.summary.deliveryPaise / 100 | currency:'INR' }} ·
+        <strong>Total {{ order.summary.totalPaise / 100 | currency:'INR' }}</strong></p>
+      <h3>Delivery address</h3>
+      <p>{{ order.address.recipientName }} · {{ order.address.contactNumber }}<br>
+        {{ order.address.line1 }} {{ order.address.line2 }} {{ order.address.landmark }}<br>
+        {{ order.address.locality }}, {{ order.address.district }}, {{ order.address.state }} {{ order.address.pinCode }}</p>
+    </section>
+    <section class="account-section">
+      <h2>Status history</h2>
+      <ol>
+        @for (event of order.history; track $index) {
+          <li><strong>{{ label(event.newStatus) }}</strong> · {{ event.createdAt | date:'medium' }}
+            @if (event.reason) { <p>{{ event.reason }}</p> }
+          </li>
+        }
+      </ol>
+      <div class="account-actions">
+        @if (next(order.summary.status); as action) { <button (click)="open(action)">Mark {{ label(action) }}</button> }
+        @if (canCancel(order.summary.status)) { <button class="secondary" (click)="open('CANCELLED')">Cancel order</button> }
+      </div>
+    </section>
+    <dialog [appModal]="!!target()" [modalBusy]="pending()" (dismissed)="target.set('')" aria-labelledby="order-action">
+      <h2 id="order-action">Confirm {{ target() ? label(target()) : 'change' }}</h2>
+      <form class="account-fields" [formGroup]="form" (ngSubmit)="submit($event, order)" novalidate>
+        @if (target() === 'CANCELLED') {
+          <app-field fieldId="cancel-reason" label="Cancellation reason" [required]="true" [control]="form.controls.reason"
+            [messages]="{ maxlength: 'Use at most 500 characters.', pattern: 'Enter a reason.' }">
+            <textarea formControlName="reason" maxlength="500" rows="3" required autofocus></textarea>
+          </app-field>
+        }
+        @if (target() === 'DELIVERED') {
+          <app-field fieldId="cash-collected" label="Cash collected in full" [required]="true" [control]="form.controls.cashCollected">
+            <input type="checkbox" formControlName="cashCollected" required>
+          </app-field>
+        }
+        @if (error()) { <p role="alert" class="error">{{ error() }}</p> }
+        <div class="account-actions">
+          <button type="submit" [disabled]="pending()">{{ pending() ? 'Saving…' : 'Confirm change' }}</button>
+          <button type="button" class="secondary" [disabled]="pending()" (click)="target.set('')">Back</button>
+        </div>
+      </form>
+    </dialog>
+  }
+</main>

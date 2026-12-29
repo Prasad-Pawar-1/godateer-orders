@@ -9,5 +9,10 @@ import { CartApi } from './cart-api';
   template: `<a routerLink="/cart">Cart @if (cart.hasValue()) { ({{ cart.value().count }}) }</a>`,
 })
 export class CartLink {
-  protected readonly cart = inject(CartApi).cart;
+  private readonly api = inject(CartApi);
+  protected readonly cart = this.api.cart;
+
+  constructor() {
+    this.api.watchCart();
+  }
 }

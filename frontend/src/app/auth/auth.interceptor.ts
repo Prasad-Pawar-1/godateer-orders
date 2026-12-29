@@ -33,7 +33,10 @@ export const authInterceptor: HttpInterceptorFn = (request, next) => {
     (request.method === 'DELETE' && url.pathname === '/api/customer/cart') ||
     (request.method === 'POST' && url.pathname === '/api/admin/serviceable-pins') ||
     (request.method === 'PATCH' && /^\/api\/admin\/serviceable-pins\/\d+$/.test(url.pathname));
-  if (!protectedRead && !protectedWrite && !cartWrite) {
+  const orderRead = request.method === 'GET' && /^\/api\/(customer|admin)\/orders(?:\/\d+)?$/.test(url.pathname);
+  const orderWrite = (request.method === 'POST' && url.pathname === '/api/customer/orders') ||
+    (request.method === 'PATCH' && /^\/api\/(customer\/orders\/\d+\/cancel|admin\/orders\/\d+\/status)$/.test(url.pathname));
+  if (!protectedRead && !protectedWrite && !cartWrite && !orderRead && !orderWrite) {
     return next(request);
   }
 
@@ -45,7 +48,7 @@ export const authInterceptor: HttpInterceptorFn = (request, next) => {
     ? request.clone({ setHeaders: { Authorization: `Bearer ${accessToken}` } })
     : request;
 
-  if (protectedWrite || cartWrite) {
+  if (protectedWrite || cartWrite || orderWrite) {
     return next(withBearer(token)).pipe(tap(() => auth.assertCurrent(revision)));
   }
 

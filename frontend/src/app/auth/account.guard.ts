@@ -12,7 +12,7 @@ export const accountGuard: CanActivateFn = () => {
   }
 
   const login = router.createUrlTree(['/login']);
-  return auth.refresh().pipe(
+  return auth.restoreAccess().pipe(
     map(() => true),
     catchError((error: unknown) => {
       if (error instanceof HttpErrorResponse && error.status === 401) {

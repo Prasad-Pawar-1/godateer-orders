@@ -6,7 +6,9 @@
     </a>
     <nav aria-label="Main navigation">
       <a href="#catalogue">Catalogue</a>
-      @if (signedIn()) {
+      @if (sessionState() === 'initializing') {
+        <span role="status">Restoring your session…</span>
+      } @else if (signedIn()) {
         @if (customerSignedIn()) { <app-cart-link /> }
         <a class="account-link" routerLink="/account">My account</a>
       } @else {
@@ -19,6 +21,12 @@
 
 <main class="frame" id="catalogue" tabindex="-1">
   <h1 class="eyebrow">Godateer catalogue</h1>
+  @if (sessionRestoreError() === 'unavailable') {
+    <p role="alert">Your session could not be restored. You can still browse the catalogue.</p>
+    <button class="retry" type="button" (click)="retrySession()">Retry session</button>
+  } @else if (sessionRestoreError() === 'changed') {
+    <p role="status">The browser session changed in another tab. Sign in to continue.</p>
+  }
   @if (feedback(); as result) {
     <p class="feedback" [class.error]="result.error" [attr.role]="result.error ? 'alert' : 'status'">{{ result.text }}</p>
   }
@@ -35,8 +43,11 @@
       @if (catalogue.products.length) {
         <div class="product-grid">
           @for (product of catalogue.products; track product.id) {
-            <app-product-card [product]="product" [shopActions]="!signedIn() || customerSignedIn()">
-              @if (!signedIn() || customerSignedIn()) {
+            <app-product-card [product]="product"
+              [shopActions]="sessionState() !== 'initializing' && sessionRestoreError() !== 'unavailable' &&
+                (!signedIn() || customerSignedIn())">
+              @if (sessionState() !== 'initializing' && sessionRestoreError() !== 'unavailable' &&
+                  (!signedIn() || customerSignedIn())) {
                 @let capped = stockLimitReached(product);
                 <button type="button" [disabled]="!product.inStock || pending() || capped" (click)="add(product)">
                   {{ !product.inStock ? 'Out of stock' : capped ? 'Stock limit reached in cart' : 'Add to cart' }}

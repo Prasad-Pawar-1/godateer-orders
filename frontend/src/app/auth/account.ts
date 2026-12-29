@@ -39,7 +39,7 @@ type ProfileState =
             <a routerLink="/admin">Admin dashboard</a>
           }
           @if (current.profile.role === 'CUSTOMER') {
-            <p><a routerLink="/cart">View cart</a>
+            <p><a routerLink="/cart">View cart</a> · <a routerLink="/orders">My orders</a>
               @if (fromCheckout) { · <a routerLink="/checkout">Return to checkout</a> }
             </p>
             <button type="button" class="secondary" [attr.aria-expanded]="showSettings()" aria-controls="customer-settings"

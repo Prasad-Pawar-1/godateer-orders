@@ -31,6 +31,8 @@ export class Home {
   private readonly auth = inject(AuthService);
   protected readonly signedIn = this.auth.signedIn;
   protected readonly customerSignedIn = this.auth.customerSignedIn;
+  protected readonly sessionState = this.auth.sessionState;
+  protected readonly sessionRestoreError = this.auth.sessionRestoreError;
   protected readonly pending = signal(false);
   protected readonly feedback = signal<{ error: boolean; text: string } | null>(null);
   private readonly cart = inject(CartApi);
@@ -45,7 +47,8 @@ export class Home {
   }
 
   protected add(product: Product): void {
-    if (this.pending() || !product.inStock || this.stockLimitReached(product)) return;
+    if (this.sessionState() === 'initializing' || this.sessionRestoreError() === 'unavailable' ||
+        this.pending() || !product.inStock || this.stockLimitReached(product)) return;
     if (!this.auth.accessToken()) {
       void this.router.navigate(['/login'], { queryParams: { cart: 'sign-in' } });
       return;
@@ -69,6 +72,10 @@ export class Home {
         }
       },
     });
+  }
+
+  protected retrySession(): void {
+    this.auth.initializeSession();
   }
   private readonly catalogue = inject(CatalogueService);
   private readonly reloadCatalogue = new BehaviorSubject<void>(undefined);

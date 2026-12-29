@@ -118,6 +118,10 @@ dialog {
 dialog::backdrop { background: rgb(25 56 45 / 60%); }
 dialog h2 { margin-block-start: 0; }
 
+.order-page { box-sizing: border-box; max-inline-size: 52rem; margin-inline: auto; padding: clamp(1rem, 5vw, 3rem); }
+.order-status { display: inline-block; font: 650 0.85rem system-ui, sans-serif; border: 1px solid var(--line);
+  border-radius: var(--radius); padding: 0.35rem 0.6rem; }
+
 .account-section {
   margin-block: 1rem;
   padding: 1rem;

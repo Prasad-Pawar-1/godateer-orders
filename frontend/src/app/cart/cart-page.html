@@ -2,18 +2,28 @@
   <nav class="account-actions" aria-label="Shopping">
     <a routerLink="/" fragment="catalogue">Browse catalogue</a>
     <a routerLink="/account">My account</a>
-    @if (checkingOut) { <app-cart-link /> }
+    @if (checkingOut) { <a routerLink="/cart">Cart</a> }
   </nav>
-  <h1>{{ checkingOut ? 'Checkout preview' : 'Your cart' }}</h1>
+  <h1 id="cart-title" tabindex="-1">{{ checkingOut ? 'Checkout' : 'Your cart' }}</h1>
   @if (notice()) { <p role="status" class="feedback">{{ notice() }}</p> }
   @if (!editor() && error()) { <p role="alert" class="error feedback">{{ error() }}</p> }
 
   @if (checkingOut) {
-    <p class="feedback">Order placement is not available yet. This preview does not reserve stock or take payment.</p>
-    @if (summary.isLoading()) { <p role="status">Validating checkout…</p> }
+    <p class="feedback">Pay cash on delivery. Stock is deducted when the order is placed.</p>
+    @if (pending()) { <p role="status">Submitting your order…</p> }
+    @if (attempt()) {
+      <section class="account-section" aria-labelledby="pending-order-title">
+        <h2 id="pending-order-title">Pending order submission</h2>
+        <p>The outcome of your original submission has not been confirmed. Retry it with the original delivery address and checkout details.</p>
+        <p>You can change the address or place a new order once this submission is resolved.</p>
+        <button type="button" [disabled]="pending()" (click)="place()">{{ pending() ? 'Submitting…' : 'Retry pending order' }}</button>
+      </section>
+    }
+    @else if (summary.isLoading()) { <p role="status">Validating checkout…</p> }
     @else if (summary.error()) {
-      <p role="alert">Could not validate checkout.</p>
-      <button type="button" (click)="summary.reload()">Try again</button>
+      <p role="alert">Could not check availability or totals. Try again, or return to your cart. If your delivery address is no longer saved, clear the selection.</p>
+      <button type="button" [disabled]="pending()" (click)="recheck()">Try again</button>
+      <a routerLink="/cart">Return to cart</a>
       <button type="button" class="secondary" (click)="address.set(null)">Clear delivery address selection</button>
     } @else if (summary.hasValue()) {
       @let order = summary.value();
@@ -23,7 +33,9 @@
         <section class="account-section">
           <h2>Delivery address</h2>
           <label for="delivery-address">Select a saved address</label>
-          <select id="delivery-address" [value]="order.selectedAddressId ?? ''" (change)="select($event)">
+          <select id="delivery-address" [value]="order.selectedAddressId ?? ''" (change)="select($event)"
+            [disabled]="pending()" [attr.aria-invalid]="!!deliveryError()"
+            [attr.aria-describedby]="deliveryError() ? 'checkout-address-error' : null">
             <option value="">Choose an address</option>
             @for (item of order.addresses; track item.id) {
               <option [value]="item.id" [selected]="item.id === order.selectedAddressId">
@@ -31,6 +43,9 @@
               </option>
             }
           </select>
+          @if (deliveryError()) {
+            <p id="checkout-address-error" class="field-error" role="alert">* {{ deliveryError() }}</p>
+          }
           @for (item of order.addresses; track item.id) {
             @if (item.id === order.selectedAddressId) {
               <p>{{ item.recipientName }} · {{ item.line1 }} {{ item.line2 }} {{ item.landmark }}<br>
@@ -41,18 +56,24 @@
           <a routerLink="/account" [queryParams]="{ fromCheckout: 'true' }">Add or edit delivery addresses</a>
         </section>
         <section class="account-section">
-          <h2>Order summary</h2>
+          <h2 id="checkout-total" tabindex="-1">Order summary</h2>
           @for (item of order.cart.items; track item.productId) {
             <p><strong>{{ item.name }}</strong> · {{ item.packWeightGrams }} g · {{ item.quantity }} packets
               · {{ item.subtotalPaise / 100 | currency:'INR' }}</p>
+            @if (hasIssue(item)) {
+              <ng-container *ngTemplateOutlet="itemIssues; context: { $implicit: item }" />
+              <a routerLink="/cart" [fragment]="'cart-item-' + item.productId">Resolve {{ item.name }} in your cart</a>
+            }
           }
           <p>Subtotal {{ order.cart.totalPaise / 100 | currency:'INR' }}</p>
           <p>Delivery {{ order.deliveryPaise / 100 | currency:'INR' }}</p>
           <p><strong>Total {{ order.totalPaise / 100 | currency:'INR' }}</strong></p>
-          <p role="status">{{ order.ready ? 'Your cart and delivery address pass validation.' :
+          <p role="status">{{ canPlace(order) ? 'Your cart and delivery address pass validation.' :
             'Checkout is not ready. Review cart availability and select a serviceable address.' }}</p>
-          @if (!order.cart.valid) { <a routerLink="/cart">Review cart issues</a> }
-          <button type="button" class="secondary" (click)="summary.reload()">Recheck availability</button>
+          @if (!order.selectedAddressId) { <p>Choose a saved address with an available PIN code to continue.</p> }
+          @if (order.ready && !order.revision) { <p role="alert">Checkout could not get an order-ready review. Recheck availability. If this continues, ask support to check the server version.</p> }
+          <button type="button" class="secondary" [disabled]="pending()" (click)="recheck()">Recheck availability</button>
+          <button type="button" [disabled]="!canPlace(order)" (click)="place(order)">Place order</button>
         </section>
       }
     }
@@ -63,18 +84,17 @@
     } @else if (cart.hasValue()) {
       @let current = cart.value();
       @for (item of current.items; track item.productId) {
-        <article class="account-section">
+        <article class="account-section" [id]="'cart-item-' + item.productId" tabindex="-1">
           <h2>{{ item.name }}</h2>
           <p>{{ item.sku }} · {{ item.packWeightGrams }} g · {{ item.quantity }} packets</p>
           <p>{{ item.pricePaise / 100 | currency:'INR' }} per packet · <strong>{{ item.subtotalPaise / 100 | currency:'INR' }}</strong></p>
-          @if (!item.active) { <p class="error">This product is inactive. Remove it to continue.</p> }
-          @else if (item.stockQuantity < item.quantity) {
-            <p class="error">{{ item.stockQuantity ? 'Only ' + item.stockQuantity + ' packets available.' : 'Out of stock.' }}</p>
-          } @else { <p>In stock</p> }
-          @if (item.priceChanged) { <p class="error">Price changed. Review and accept the current price.</p> }
+          <ng-container *ngTemplateOutlet="itemIssues; context: { $implicit: item }" />
+          @if (item.active && item.stockQuantity >= item.quantity) { <p>In stock</p> }
           <div class="account-actions">
             @if (item.active && item.stockQuantity > 0) {
-              <button type="button" [disabled]="pending()" (click)="edit(item)">Edit quantity</button>
+              <button type="button" [disabled]="pending()" (click)="edit(item)">
+                {{ item.stockQuantity < item.quantity ? 'Reduce quantity' : item.priceChanged ? 'Review updated price' : 'Edit quantity' }}
+              </button>
             }
             <button type="button" class="secondary" [disabled]="pending()" (click)="remove(item)">Remove {{ item.name }}</button>
           </div>
@@ -83,13 +103,28 @@
       @if (current.items.length) {
         <p><strong>Cart total {{ current.totalPaise / 100 | currency:'INR' }}</strong></p>
         <nav class="account-actions" aria-label="Cart actions">
-          <a routerLink="/checkout">Checkout preview</a>
+          @if (current.valid && !pending()) {
+            <a routerLink="/checkout">Proceed to checkout</a>
+          } @else {
+            <button type="button" disabled>Proceed to checkout</button>
+          }
           <button type="button" class="secondary" [disabled]="pending()" (click)="error.set(''); editor.set('clear')">Clear cart</button>
         </nav>
+        @if (!current.valid) { <p role="status">Resolve the issues above to proceed to checkout.</p> }
       }
     }
   }
 </main>
+<ng-template #itemIssues let-item>
+  @if (!item.active) { <p class="error">{{ item.name }} is no longer available. Remove it to continue.</p> }
+  @else if (item.stockQuantity === 0) { <p class="error">{{ item.name }} is out of stock. Remove it or check again later.</p> }
+  @else if (item.stockQuantity < item.quantity) {
+    <p class="error">There aren’t enough packets of {{ item.name }}. Reduce the quantity to continue.</p>
+  }
+  @if (item.priceChanged) {
+    <p class="error">{{ item.name }} has a new price of {{ item.pricePaise / 100 | currency:'INR' }} per packet. Review and accept it to continue.</p>
+  }
+</ng-template>
 <dialog [appModal]="!!editor()" [modalBusy]="pending()" (dismissed)="editor.set(null)" aria-labelledby="cart-dialog-title">
   @if (editor(); as selection) {
     @if (selection === 'clear') {
@@ -98,7 +133,8 @@
       <button type="button" [disabled]="pending()" (click)="clear()">Clear all items</button>
     } @else {
       <h2 id="cart-dialog-title">Edit {{ selection.name }}</h2>
-      <p>{{ selection.pricePaise / 100 | currency:'INR' }} per packet · {{ selection.stockQuantity }} available</p>
+      <p>{{ selection.pricePaise / 100 | currency:'INR' }} per packet</p>
+      @if (selection.priceChanged) { <p>Saving accepts this updated price for the selected quantity.</p> }
       <form [formGroup]="form" (ngSubmit)="save($event, selection)" novalidate>
         <fieldset class="account-fields" [disabled]="pending()">
           <app-field fieldId="cart-quantity" label="Packets" [required]="true" [control]="form.controls.quantity"
