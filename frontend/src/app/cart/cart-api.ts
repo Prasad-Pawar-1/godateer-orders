@@ -13,7 +13,7 @@ export interface CartItem {
 export interface Cart { items: CartItem[]; count: number; totalPaise: number; valid: boolean; }
 export interface Checkout {
   cart: Cart; addresses: (SavedAddress & { serviceable: boolean })[];
-  selectedAddressId: number | null; deliveryPaise: number; totalPaise: number; ready: boolean;
+  selectedAddressId: number | null; deliveryPaise: number; totalPaise: number; ready: boolean; revision: string | null;
 }
 const CART = '/api/customer/cart';
 
@@ -29,10 +29,15 @@ export class CartApi {
   private readonly channel = this.openChannel();
   readonly changes = signal(0);
   private remoteChanges = 0;
+  private readonly cartRequested = signal(false);
   readonly cart = rxResource({
-    params: () => this.auth.customerSignedIn() ? this.auth.activeAccountId() ?? undefined : undefined,
+    params: () => this.cartRequested() && this.auth.customerSignedIn() ? this.auth.activeAccountId() ?? undefined : undefined,
     stream: () => this.http.get<Cart>(CART),
   });
+
+  watchCart(): void {
+    this.cartRequested.set(true);
+  }
 
   constructor() {
     const receive = (id: unknown) => {
@@ -62,6 +67,11 @@ export class CartApi {
     return this.http.get<Checkout>('/api/customer/checkout', { params: addressId === null ? {} : { addressId } });
   }
 
+  purchased() {
+    this.cart.reload();
+    this.announce(this.auth.activeAccountId(), false);
+  }
+
   private write(request: () => Observable<Cart>) {
     const revision = this.auth.sessionRevision();
     const owner = this.auth.activeAccountId();
@@ -73,13 +83,17 @@ export class CartApi {
       this.auth.assertCurrent(revision);
       if (remote === this.remoteChanges) this.cart.set(cart);
       else this.cart.reload();
-      this.changes.update(value => value + 1);
-      if (!owner) return;
-      try {
-        if (this.channel) this.channel.postMessage(owner);
-        else this.window?.localStorage.setItem('godateer:cart-change', owner + ':' + crypto.randomUUID());
-      } catch { /* A manual refresh still reads the server cart. */ }
+      this.announce(owner);
     }));
+  }
+
+  private announce(owner: string | null, updateLocal = true): void {
+    if (updateLocal) this.changes.update(value => value + 1);
+    if (!owner) return;
+    try {
+      if (this.channel) this.channel.postMessage(owner);
+      else this.window?.localStorage.setItem('godateer:cart-change', owner + ':' + crypto.randomUUID());
+    } catch { /* A manual refresh still reads the server cart. */ }
   }
 
   private openChannel(): BroadcastChannel | undefined {

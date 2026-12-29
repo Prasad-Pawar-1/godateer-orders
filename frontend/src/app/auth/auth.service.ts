@@ -1,6 +1,6 @@
 import { DOCUMENT } from '@angular/common';
 import { HttpClient, HttpErrorResponse, HttpXsrfTokenExtractor } from '@angular/common/http';
-import { computed, inject, Injectable, signal } from '@angular/core';
+import { computed, DestroyRef, inject, Injectable, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
 import { catchError, defer, finalize, firstValueFrom, from, map, Observable, of, shareReplay, switchMap, tap, throwError } from 'rxjs';
@@ -39,7 +39,13 @@ export class AuthService {
   private readonly xsrf = inject(HttpXsrfTokenExtractor);
   private readonly browser = inject(BrowserSession);
   private readonly router = inject(Router);
+  private readonly destroy = inject(DestroyRef);
   private readonly token = signal<string | null>(null);
+  private readonly initializing = signal(false);
+  private readonly restoreError = signal<'changed' | 'unavailable' | null>(null);
+  readonly sessionState = computed(() => this.initializing() ? 'initializing'
+    : this.token() !== null ? 'authenticated' : 'anonymous');
+  readonly sessionRestoreError = this.restoreError.asReadonly();
   readonly signedIn = computed(() => this.token() !== null);
   private readonly role = signal<AccountRole | null>(null);
   readonly customerSignedIn = computed(() => this.signedIn() && this.role() === 'CUSTOMER');
@@ -47,6 +53,9 @@ export class AuthService {
   private csrfReady = false;
   private csrfRequest?: Observable<void>;
   private refreshRequest?: Observable<string>;
+  private profileRequest?: Observable<AccountProfile>;
+  private profileRevision?: number;
+  private restoreRejected = false;
   private logoutRequest?: Observable<void>;
   constructor() {
     this.browser.changes.pipe(takeUntilDestroyed()).subscribe(() => {
@@ -72,6 +81,37 @@ export class AuthService {
 
   assertCurrent(revision: number): void {
     if (this.sessionRevision() !== revision) throw this.changedSession();
+  }
+
+  initializeSession(): void {
+    if (this.initializing() || (this.accessToken() && !this.restoreError()) ||
+        !this.browser.hasSessionHistory()) return;
+    const revision = this.sessionRevision();
+    this.initializing.set(true);
+    this.restoreError.set(null);
+    this.restoreAccess().pipe(
+      switchMap(() => this.getProfile()),
+      takeUntilDestroyed(this.destroy),
+      finalize(() => this.initializing.set(false)),
+    ).subscribe({
+      error: (error: unknown) => {
+        // An explicit login can replace the session while the startup profile is in flight.
+        if (this.sessionRevision() !== revision && this.token()) return;
+        const status = error instanceof HttpErrorResponse ? error.status : 0;
+        if (status !== 401) this.restoreError.set(status === 409 ? 'changed' : 'unavailable');
+      },
+    });
+  }
+
+  restoreAccess(): Observable<string> {
+    return defer(() => {
+      const token = this.accessToken();
+      if (token) return of(token);
+      if (this.restoreRejected && !this.browser.isStale()) {
+        return throwError(() => new HttpErrorResponse({ status: 401 }));
+      }
+      return this.refresh();
+    });
   }
 
   login(credentials: LoginCredentials): Observable<void> {
@@ -122,6 +162,7 @@ export class AuthService {
                 this.browser.invalidate();
               } else if (error instanceof HttpErrorResponse && error.status === 401) {
                 this.clearSessionIfCurrent(previousToken);
+                this.restoreRejected = true;
               }
             },
           }),
@@ -147,6 +188,7 @@ export class AuthService {
             this.token.set(null);
             this.accountId = null;
             this.browser.rememberAccount(null);
+            this.restoreRejected = true;
             this.browser.publishChange();
           }));
         })),
@@ -209,7 +251,21 @@ export class AuthService {
   }
 
   getProfile(): Observable<AccountProfile> {
-    return this.http.get<AccountProfile>(CUSTOMER_PROFILE_URL).pipe(tap(profile => this.role.set(profile.role)));
+    const load = () => this.http.get<AccountProfile>(CUSTOMER_PROFILE_URL)
+      .pipe(tap(profile => this.role.set(profile.role)));
+    return defer(() => {
+      if (!this.initializing()) return load();
+      const revision = this.sessionRevision();
+      if (!this.profileRequest || this.profileRevision !== revision) {
+        this.profileRevision = revision;
+        const request = load().pipe(
+          finalize(() => { if (this.profileRequest === request) this.profileRequest = undefined; }),
+          shareReplay({ bufferSize: 1, refCount: false }),
+        );
+        this.profileRequest = request;
+      }
+      return this.profileRequest;
+    });
   }
 
   activeAccountId(): string | null {
@@ -230,6 +286,7 @@ export class AuthService {
     this.token.set(null);
     this.accountId = null;
     this.browser.rememberAccount(null);
+    this.restoreRejected = true;
     this.browser.publishChange();
   }
 
@@ -241,6 +298,8 @@ export class AuthService {
     if (this.accountId !== id) this.role.set(null);
     this.accountId = id;
     this.browser.rememberAccount(id);
+    this.restoreRejected = false;
+    this.restoreError.set(null);
     this.token.set(response.accessToken);
   }
 

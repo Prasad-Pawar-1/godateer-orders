@@ -49,6 +49,7 @@ Use a monorepo with independently buildable applications.
 - Keep navigation and actions discoverable on mobile and desktop. Verify keyboard access, visible focus and usable layouts for long forms, lists and dialogs.
 - Mark required fields and show specific, accessible field errors after interaction or submission. Focus and scroll to the first invalid field, and map server validation to controls when the response identifies a field.
 - Provide meaningful loading, empty, success and error feedback as part of the feature.
+- Identify affected items or fields in errors and give users a direct action to resolve them. Keep action eligibility consistent across related screens, including while validation or submission is pending.
 
 ## Backend Standards
 
@@ -76,6 +77,9 @@ Use a monorepo with independently buildable applications.
 - Prefer the existing framework and keep observability proportionate to the feature.
 
 ## Testing and Verification
+
+- Verify the authentication lifecycle whenever routing, authentication or authenticated API initialization changes. Check that sessions survive reloads on both public and protected routes, and that dependent requests wait for restoration.
+- Add focused regression coverage for authentication defects. Distinguish session restoration, rejected sessions and temporary failures in the UI, and avoid duplicate or unnecessary authentication requests.
 
 - Test critical business logic and failure scenarios.
 - Add appropriate unit and integration tests.

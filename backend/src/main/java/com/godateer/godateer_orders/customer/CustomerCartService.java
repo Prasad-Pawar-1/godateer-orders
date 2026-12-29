@@ -126,5 +126,8 @@ class CustomerCartService {
     record CheckoutAddress(long id, String label, String recipientName, String contactNumber, String line1, String line2,
             String landmark, String locality, String district, String state, String pinCode, boolean isDefault, boolean serviceable) {}
     record Checkout(Cart cart, List<CheckoutAddress> addresses, Long selectedAddressId, long deliveryPaise,
-            long totalPaise, boolean ready) {}
+            long totalPaise, boolean ready) {
+        @com.fasterxml.jackson.annotation.JsonProperty("revision")
+        public String revision() { return ready ? CheckoutRevision.of(this) : null; }
+    }
 }
