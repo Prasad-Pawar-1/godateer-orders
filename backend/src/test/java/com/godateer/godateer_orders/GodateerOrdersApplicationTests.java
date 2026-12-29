@@ -389,6 +389,11 @@ class GodateerOrdersApplicationTests {
 		RecordingOrderMail(JdbcClient jdbc) { this.jdbc = jdbc; }
 
 		@Override
+		public void testConnection() {
+			// Actuator checks this in-memory sender too. It has no SMTP transport.
+		}
+
+		@Override
 		public void send(org.springframework.mail.SimpleMailMessage... messages) {
 			for (var message : messages) {
 				String number = message.getSubject().substring("Godateer Orders · ".length());
