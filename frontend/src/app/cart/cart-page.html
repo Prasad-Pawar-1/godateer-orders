@@ -12,9 +12,14 @@
     <p class="feedback">Pay cash on delivery. Stock is deducted when the order is placed.</p>
     @if (pending()) { <p role="status">Submitting your order…</p> }
     @if (attempt()) {
-      <button type="button" [disabled]="pending() || summary.isLoading()" (click)="place()">{{ pending() ? 'Submitting…' : 'Retry pending order' }}</button>
+      <section class="account-section" aria-labelledby="pending-order-title">
+        <h2 id="pending-order-title">Pending order submission</h2>
+        <p>The outcome of your original submission has not been confirmed. Retry it with the original delivery address and checkout details.</p>
+        <p>You can change the address or place a new order once this submission is resolved.</p>
+        <button type="button" [disabled]="pending()" (click)="place()">{{ pending() ? 'Submitting…' : 'Retry pending order' }}</button>
+      </section>
     }
-    @if (summary.isLoading()) { <p role="status">Validating checkout…</p> }
+    @else if (summary.isLoading()) { <p role="status">Validating checkout…</p> }
     @else if (summary.error()) {
       <p role="alert">Could not check availability or totals. Try again, or return to your cart. If your delivery address is no longer saved, clear the selection.</p>
       <button type="button" [disabled]="pending()" (click)="recheck()">Try again</button>
@@ -68,7 +73,7 @@
           @if (!order.selectedAddressId) { <p>Choose a saved address with an available PIN code to continue.</p> }
           @if (order.ready && !order.revision) { <p role="alert">Checkout could not get an order-ready review. Recheck availability. If this continues, ask support to check the server version.</p> }
           <button type="button" class="secondary" [disabled]="pending()" (click)="recheck()">Recheck availability</button>
-          @if (!attempt()) { <button type="button" [disabled]="!canPlace(order)" (click)="place(order)">Place order</button> }
+          <button type="button" [disabled]="!canPlace(order)" (click)="place(order)">Place order</button>
         </section>
       }
     }

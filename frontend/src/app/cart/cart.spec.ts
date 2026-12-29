@@ -141,6 +141,91 @@ describe('Checkout preview', () => {
     http.verify();
     document.cookie = 'XSRF-TOKEN=; Max-Age=0; Path=/';
   });
+  it('locks delivery and resumes the original uncertain order after reload', async () => {
+    localStorage.removeItem('godateer:browser-session-change');
+    sessionStorage.removeItem('godateer:tab-session-change');
+    sessionStorage.removeItem('godateer:tab-account-hint');
+    sessionStorage.removeItem('godateer:order-attempt:7');
+    const configure = () => {
+      TestBed.configureTestingModule({ providers: [provideRouter(routes),
+        provideHttpClient(withInterceptors([authInterceptor])), provideHttpClientTesting()] });
+      return TestBed.inject(HttpTestingController);
+    };
+    let http = configure();
+    let harness = await RouterTestingHarness.create('/login');
+    const click = (label: string) => {
+      harness.detectChanges();
+      [...harness.routeNativeElement!.querySelectorAll('button')]
+        .find(button => button.textContent?.trim() === label)!.click();
+    };
+    TestBed.inject(AuthService).login({ email: 'customer@example.test', password: 'example' }).subscribe();
+    document.cookie = 'XSRF-TOKEN=proof; Path=/';
+    http.expectOne('/api/auth/csrf').flush(null);
+    http.expectOne('/api/auth/login').flush({ accessToken: 'test-token', accountId: '7' });
+    const profile = { id: 7, name: 'Customer', role: 'CUSTOMER' };
+    const navigation = harness.navigateByUrl('/checkout');
+    await vi.waitFor(() => http.expectOne('/api/auth/me').flush(profile));
+    await navigation;
+    const addresses = [{ id: 11, label: 'Home', serviceable: true }, { id: 12, label: 'Work', serviceable: true }];
+    const item = { productId: 2, name: 'Mushrooms', quantity: 1, active: true, stockQuantity: 3, subtotalPaise: 5900 };
+    const revision = 'a'.repeat(64);
+    const summary = { cart: { items: [item], valid: true, totalPaise: 5900 }, addresses, selectedAddressId: 11,
+      deliveryPaise: 0, totalPaise: 5900, ready: true, revision };
+    await vi.waitFor(() => { harness.detectChanges(); http.expectOne('/api/customer/checkout').flush(summary); });
+    harness.detectChanges();
+    const selector = harness.routeNativeElement!.querySelector<HTMLSelectElement>('#delivery-address')!;
+    selector.value = '12';
+    selector.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      http.expectOne('/api/customer/checkout?addressId=12').flush({ ...summary, selectedAddressId: 12 });
+    });
+    click('Place order');
+    const initial = http.expectOne('/api/customer/orders');
+    const key = initial.request.headers.get('Idempotency-Key');
+    expect(key).toBeTruthy();
+    expect(initial.request.body).toEqual({ addressId: 12, revision });
+    initial.flush(null, { status: 503, statusText: 'Unavailable' });
+
+    const expectRecovery = () => {
+      harness.detectChanges();
+      const page = harness.routeNativeElement!;
+      expect(page.textContent).toContain('original delivery address');
+      expect(page.querySelector('#delivery-address')).toBeNull();
+      expect(page.textContent).not.toContain('Place order');
+    };
+    expectRecovery();
+    http.verify();
+
+    TestBed.resetTestingModule();
+    http = configure();
+    harness = await RouterTestingHarness.create('/login');
+    const reload = harness.navigateByUrl('/checkout');
+    await vi.waitFor(() => http.expectOne('/api/auth/csrf').flush(null));
+    http.expectOne('/api/auth/refresh').flush({ accessToken: 'restored-token', accountId: '7' });
+    await vi.waitFor(() => http.expectOne('/api/auth/me').flush(profile));
+    await reload;
+    expectRecovery();
+    http.expectNone(request => request.url === '/api/customer/checkout');
+    click('Retry pending order');
+    const retry = http.expectOne('/api/customer/orders');
+    expect(retry.request.headers.get('Idempotency-Key')).toBe(key);
+    expect(retry.request.body).toEqual({ addressId: 12, revision });
+    retry.flush(null, { status: 404, statusText: 'Not Found' });
+    expectRecovery();
+    expect(sessionStorage.getItem('godateer:order-attempt:7')).not.toBeNull();
+
+    click('Retry pending order');
+    http.expectOne('/api/customer/orders')
+      .flush({ detail: 'Checkout changed.' }, { status: 409, statusText: 'Conflict' });
+    await vi.waitFor(() => { harness.detectChanges(); http.expectOne('/api/customer/checkout').flush(summary); });
+    harness.detectChanges();
+    expect(harness.routeNativeElement!.querySelector('#delivery-address')).not.toBeNull();
+    expect(sessionStorage.getItem('godateer:order-attempt:7')).toBeNull();
+    http.verify();
+    document.cookie = 'XSRF-TOKEN=; Max-Age=0; Path=/';
+  });
+
   it('shows the server-validated total and offers no order placement action', async () => {
     localStorage.removeItem('godateer:browser-session-change');
     sessionStorage.removeItem('godateer:tab-session-change');

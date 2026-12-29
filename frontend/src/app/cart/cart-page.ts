@@ -30,7 +30,8 @@ export class CartPage implements OnInit {
   protected readonly cart = this.api.cart;
   protected readonly address = signal<number | null>(null);
   protected readonly summary = rxResource({
-    params: () => this.checkingOut ? { address: this.address(), version: this.api.changes() } : undefined,
+    params: () => this.checkingOut && !this.attempt()
+      ? { address: this.address(), version: this.api.changes() } : undefined,
     stream: ({ params }) => this.api.checkout(params.address).pipe(tap({
       next: () => {
         if (this.rechecking) this.notice.set('Availability and totals updated. Review any issues below.');
@@ -78,7 +79,7 @@ export class CartPage implements OnInit {
   }
 
   protected recheck(): void {
-    if (this.pending() || this.summary.isLoading()) return;
+    if (this.attempt() || this.pending() || this.summary.isLoading()) return;
     this.error.set('');
     this.notice.set('');
     this.rechecking = true;
@@ -105,6 +106,7 @@ export class CartPage implements OnInit {
   protected remove(item: CartItem): void { this.run(this.api.remove(item.productId)); }
 
   protected select(event: Event): void {
+    if (this.attempt() || this.pending()) return;
     this.deliveryError.set('');
     this.error.set('');
     const value = (event.target as HTMLSelectElement).value;
@@ -112,11 +114,12 @@ export class CartPage implements OnInit {
   }
 
   protected place(summary?: Checkout): void {
-    if (this.pending() || this.summary.isLoading()) return;
+    if (this.pending() || (!this.attempt() && this.summary.isLoading())) return;
     this.error.set('');
     this.notice.set('');
     this.deliveryError.set('');
     let attempt = this.attempt();
+    const recovering = attempt !== null;
     if (!attempt) {
       const selected = summary?.selectedAddressId;
       const address = summary?.addresses.find(item => item.id === selected);
@@ -154,12 +157,13 @@ export class CartPage implements OnInit {
         void this.router.navigate(['/orders', order.summary.id]);
       },
       error: (failure: unknown) => {
+        const detail = problemDetail(failure);
         if (failure instanceof HttpErrorResponse && [400, 404, 409].includes(failure.status) &&
-            failure.statusText !== 'Browser session changed') {
+            failure.statusText !== 'Browser session changed' &&
+            (!recovering || (failure.status === 409 && detail.startsWith('Checkout changed.')))) {
           this.orders.remember(null);
           this.attempt.set(null);
           this.summary.reload();
-          const detail = problemDetail(failure);
           this.error.set(detail.startsWith('This request key was already used')
             ? detail : failure.status === 409
               ? 'Checkout changed while you were placing the order. Review the updated items, total and delivery address below before trying again.'
