@@ -3,7 +3,6 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 import { rxResource, takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
-import { RouterLink } from '@angular/router';
 import { finalize } from 'rxjs';
 import { CustomerApi, StaffCustomer } from '../customer/customer-api';
 import { Field } from '../ui/field';
@@ -12,7 +11,7 @@ import { Modal } from '../ui/modal';
 
 @Component({
   selector: 'app-admin-customers',
-  imports: [DatePipe, RouterLink, ReactiveFormsModule, Field, Modal],
+  imports: [DatePipe, ReactiveFormsModule, Field, Modal],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: './admin.scss',
   templateUrl: './admin-customers.html',

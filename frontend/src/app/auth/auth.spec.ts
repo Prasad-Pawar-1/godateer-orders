@@ -7,6 +7,7 @@ import { firstValueFrom } from 'rxjs';
 import { routes } from '../app.routes';
 import { authInterceptor } from './auth.interceptor';
 import { AuthService } from './auth.service';
+import { SiteNavigation } from '../ui/site-navigation';
 
 describe('Customer sign-in', () => {
   const credentials = { email: 'customer@example.test', password: ' exact password with spaces ' };
@@ -90,6 +91,24 @@ describe('Customer sign-in', () => {
     await harness.fixture.whenStable();
     harness.detectChanges();
   }
+
+  it('toggles password visibility without submitting or changing its value', () => {
+    const page = harness.routeNativeElement!;
+    expect(page.querySelector('app-brand-lockup img')?.getAttribute('src')).toBe('brand/godateer-lockup.webp');
+    const input = page.querySelector<HTMLInputElement>('#password')!;
+    const toggle = page.querySelector<HTMLButtonElement>('[aria-controls="password"]')!;
+    input.value = credentials.password;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    toggle.click();
+    harness.detectChanges();
+    expect(input.type).toBe('text');
+    expect(input.value).toBe(credentials.password);
+    toggle.click();
+    harness.detectChanges();
+    expect(input.type).toBe('password');
+    expect(input.value).toBe(credentials.password);
+    http.expectNone('/api/auth/login');
+  });
 
   it('guards account navigation when the in-memory session is empty', async () => {
     const navigation = harness.navigateByUrl('/account');
@@ -357,17 +376,19 @@ describe('Customer sign-in', () => {
     }
   }
 
-  it('finishes delayed logout after the account page is destroyed and shares duplicate calls', async () => {
+  it('finishes delayed logout after navigation is destroyed and shares duplicate calls', async () => {
     await signIn();
     http.expectOne('/api/auth/me').flush({ id: 1, name: 'Customer', email: credentials.email });
     harness.detectChanges();
-    harness.routeNativeElement!.querySelector<HTMLButtonElement>('button')!.click();
+    const header = TestBed.createComponent(SiteNavigation);
+    header.detectChanges();
+    header.nativeElement.querySelector('nav button').click();
     const request = http.expectOne('/api/auth/logout');
     const duplicate = firstValueFrom(auth.logout());
     http.expectNone('/api/auth/logout');
 
+    header.destroy();
     await harness.navigateByUrl('/');
-    http.expectOne('/actuator/health').flush({ status: 'UP' });
     http.expectOne('/api/products').flush([]);
     expect(request.cancelled).toBe(false);
     expect(auth.accessToken()).toBe('test-token');
@@ -382,16 +403,18 @@ describe('Customer sign-in', () => {
     await signIn();
     http.expectOne('/api/auth/me').flush({ id: 1, name: 'Customer', email: credentials.email });
     harness.detectChanges();
-    const signOut = harness.routeNativeElement!.querySelector<HTMLButtonElement>('button')!;
+    const header = TestBed.createComponent(SiteNavigation);
+    header.detectChanges();
+    const signOut: HTMLButtonElement = header.nativeElement.querySelector('nav button');
     signOut.click();
     const failed = http.expectOne({ method: 'POST', url: '/api/auth/logout' });
     expect(failed.request.headers.get('X-XSRF-TOKEN')).toBe('csrf-proof');
     expect(failed.request.headers.has('Authorization')).toBe(false);
     failed.error(new ProgressEvent('error'));
-    harness.detectChanges();
+    header.detectChanges();
     expect(auth.accessToken()).toBe('test-token');
     expect(router.url).toBe('/account');
-    expect(harness.routeNativeElement!.textContent).toContain('Sign-out could not be confirmed.');
+    expect(header.nativeElement.textContent).toContain('Sign-out could not be confirmed.');
 
     signOut.click();
     http.expectOne('/api/auth/logout').flush(null, { status: 204, statusText: 'No Content' });

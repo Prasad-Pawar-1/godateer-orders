@@ -1,26 +1,16 @@
-<header class="site-header">
-  <div class="frame header-inner">
-    <a class="brand" routerLink="/" aria-label="Godateer home">
-      <span class="brand-mark" aria-hidden="true">G</span>
-      <span>Godateer <small lang="mr">गोदातीर</small></span>
-    </a>
-    <nav aria-label="Main navigation">
-      <a href="#catalogue">Catalogue</a>
-      @if (sessionState() === 'initializing') {
-        <span role="status">Restoring your session…</span>
-      } @else if (signedIn()) {
-        @if (customerSignedIn()) { <app-cart-link /> }
-        <a class="account-link" routerLink="/account">My account</a>
-      } @else {
-        <a routerLink="/login">Sign in</a>
-        <a class="account-link" routerLink="/register">Create account</a>
-      }
-    </nav>
-  </div>
-</header>
-
 <main class="frame" id="catalogue" tabindex="-1">
-  <h1 class="eyebrow">Godateer catalogue</h1>
+  <section class="storefront-intro" aria-labelledby="storefront-title">
+    <div class="intro-copy">
+      <h1 id="storefront-title">Farm freshness for your everyday meals.</h1>
+      <p>Discover fresh oyster mushrooms, dried mushrooms and mushroom powder from Godateer.</p>
+      <a class="action-link" href="#products">Shop products</a>
+    </div>
+    <figure class="intro-photo">
+      <img appBrandImage ngSrc="catalogue/oyster-mushroom-hero.webp" width="1200" height="600"
+        alt="Fresh oyster mushrooms in a woven cane basket" priority>
+    </figure>
+  </section>
+  <h2 class="catalogue-title" id="products" tabindex="-1">Godateer catalogue</h2>
   @if (sessionRestoreError() === 'unavailable') {
     <p role="alert">Your session could not be restored. You can still browse the catalogue.</p>
     <button class="retry" type="button" (click)="retrySession()">Retry session</button>
@@ -62,15 +52,3 @@
     }
   }
 </main>
-
-<footer class="frame site-footer">
-  <span>Godateer Orders</span>
-  <small role="status">
-    @let current = health();
-    @switch (current.kind) {
-      @case ('loading') { Checking backend health… }
-      @case ('success') { Backend health: {{ current.status }} }
-      @case ('error') { Could not check backend health. }
-    }
-  </small>
-</footer>

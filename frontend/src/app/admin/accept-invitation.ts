@@ -1,3 +1,4 @@
+import { BrandLockup } from '../ui/brand-lockup';
 import { Location } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
@@ -11,11 +12,12 @@ import { validateForm } from '../ui/form-feedback';
 
 @Component({
   selector: 'app-accept-invitation',
-  imports: [ReactiveFormsModule, RouterLink, Field],
+  imports: [BrandLockup, ReactiveFormsModule, RouterLink, Field],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: '../auth/auth-form.scss',
   template: `
     <main>
+      <app-brand-lockup />
       <h1>Accept your Godateer administrator invitation</h1>
       @if (accepted()) {
         <p role="status">Invitation accepted. <a routerLink="/login">Sign in</a>.</p>
@@ -24,12 +26,12 @@ import { validateForm } from '../ui/form-feedback';
       } @else {
         <form [formGroup]="form" (ngSubmit)="submit($event)" novalidate>
           <fieldset [disabled]="pending()">
-            <app-field fieldId="password" label="New password" [control]="form.controls.password" [required]="true"
+            <app-field [password]="true" fieldId="password" label="New password" [control]="form.controls.password" [required]="true"
               [messages]="{ password: 'Use 15–128 characters.' }" hint="Use 15–128 characters.">
               <input formControlName="password" type="password" autocomplete="new-password" required
                 (input)="form.controls.confirmation.updateValueAndValidity()">
             </app-field>
-            <app-field fieldId="confirmation" label="Confirm password" [control]="form.controls.confirmation" [required]="true"
+            <app-field [password]="true" fieldId="confirmation" label="Confirm password" [control]="form.controls.confirmation" [required]="true"
               [messages]="{ mismatch: 'Enter the same password again.' }">
               <input formControlName="confirmation" type="password" autocomplete="new-password" required>
             </app-field>

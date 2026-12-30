@@ -21,7 +21,6 @@ describe('Home', () => {
   it('uses fresh catalogue availability after replenishment despite stale cart stock', () => {
     const fixture = TestBed.createComponent(Home);
     fixture.detectChanges();
-    http.expectOne('/actuator/health').flush({ status: 'UP' });
     TestBed.inject(CartApi).cart.set({ count: 2, totalPaise: 11800, valid: true, items: [{
       productId: 1, sku: 'FRESH-200', name: 'Mushrooms', packWeightGrams: 200, pricePaise: 5900,
       stockQuantity: 2, active: true, quantity: 2, priceChanged: false, subtotalPaise: 11800,
@@ -42,38 +41,12 @@ describe('Home', () => {
     }
   });
 
-  it('shows loading and then displays the backend status', () => {
+  it('loads the catalogue without requesting backend health', () => {
     const fixture = TestBed.createComponent(Home);
     fixture.detectChanges();
-    const page = fixture.nativeElement as HTMLElement;
-    const status = page.querySelector('footer [role="status"]');
-
-    expect(page.querySelector('h1')?.textContent).toContain('Godateer catalogue');
-    expect(page.querySelector('a[href="/register"]')).not.toBeNull();
-    expect(page.querySelector('a[href="/login"]')).not.toBeNull();
-    expect(status?.textContent).toContain('Checking backend health');
-
-    http.expectOne({ method: 'GET', url: '/actuator/health' }).flush({ status: 'UP' });
     http.expectOne('/api/products').flush([]);
-    fixture.detectChanges();
-
-    expect(status?.textContent).toContain('Backend health: UP');
-  });
-
-  it('shows an error when the backend returns HTTP 503', () => {
-    const fixture = TestBed.createComponent(Home);
-    const page = fixture.nativeElement as HTMLElement;
-
-    http.expectOne({ method: 'GET', url: '/actuator/health' }).flush(
-      { status: 'DOWN' },
-      { status: 503, statusText: 'Service Unavailable' },
-    );
-    http.expectOne('/api/products').flush([]);
-    fixture.detectChanges();
-
-    expect(page.querySelector('footer [role="status"]')?.textContent).toContain(
-      'Could not check backend health.',
-    );
+    http.expectNone('/actuator/health');
+    expect(fixture.nativeElement.querySelector('h1')?.textContent).toContain('Farm freshness for your everyday meals.');
   });
 
   it('renders API details and matches the three product images by SKU', () => {
@@ -81,7 +54,6 @@ describe('Home', () => {
     fixture.detectChanges();
     const page = fixture.nativeElement as HTMLElement;
     expect(page.querySelector('main [role="status"]')?.textContent).toContain('Loading products');
-    http.expectOne('/actuator/health').flush({ status: 'UP' });
     http.expectOne({ method: 'GET', url: '/api/products' }).flush([
       { id: 1, sku: 'GOD-OYS-FRESH-200', slug: 'oyster-mushrooms-200g', name: 'Fresh Oyster Mushrooms',
         description: 'Cook in a stir-fry.', packWeightGrams: 200, pricePaise: 5900, inStock: true },
@@ -117,7 +89,6 @@ describe('Home', () => {
     const fixture = TestBed.createComponent(Home);
     const page = fixture.nativeElement as HTMLElement;
     fixture.detectChanges();
-    http.expectOne('/actuator/health').flush({ status: 'UP' });
     http.expectOne('/api/products').flush(null, { status: 503, statusText: 'Unavailable' });
     fixture.detectChanges();
     expect(page.querySelector('[role="alert"]')?.textContent).toContain('could not be loaded');

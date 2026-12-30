@@ -1,9 +1,5 @@
-<main class="admin">
-  <header class="masthead">
-    <a routerLink="/" class="brand">Godateer <span lang="mr">गोदातीर</span></a>
-    <nav aria-label="Administrator navigation"><a routerLink="/admin">Admin dashboard</a></nav>
-  </header>
-  <h1>Administrators</h1>
+<main class="admin workspace">
+  <header class="page-heading"><h1>Administrators</h1></header>
   <section class="panel" aria-labelledby="invite-title">
     <h2 id="invite-title">Invite an administrator</h2>
     <form [formGroup]="invitation" (ngSubmit)="invite($event)" class="fields" novalidate>
@@ -41,7 +37,7 @@
 
   <section class="panel" aria-labelledby="accounts-title">
     <h2 id="accounts-title">Administrator accounts</h2>
-    <form [formGroup]="filters" (ngSubmit)="filter($event)" class="controls" novalidate>
+    <form [formGroup]="filters" (ngSubmit)="filter($event)" class="controls filter-grid" novalidate>
       <app-field fieldId="administrator-search" label="Name or email" [control]="filters.controls.query"
         [messages]="{ maxlength: 'Use up to 254 characters.' }">
         <input type="search" formControlName="query" maxlength="254">
@@ -81,8 +77,9 @@
             <li>
               <div>
                 <strong>{{ account.name }}</strong><br>
-                {{ account.email }} · {{ account.status === 'PENDING' ? 'Invited' :
-                  account.status === 'ENABLED' ? 'Enabled' : 'Disabled' }}
+                {{ account.email }}
+                <span class="status-chip">{{ account.status === 'PENDING' ? 'Invited' :
+                  account.status === 'ENABLED' ? 'Enabled' : 'Disabled' }}</span>
               </div>
               <div class="actions">
                 @if (account.status === 'PENDING') {

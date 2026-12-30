@@ -50,6 +50,8 @@ Use a monorepo with independently buildable applications.
 - Mark required fields and show specific, accessible field errors after interaction or submission. Focus and scroll to the first invalid field, and map server validation to controls when the response identifies a field.
 - Provide meaningful loading, empty, success and error feedback as part of the feature.
 - Identify affected items or fields in errors and give users a direct action to resolve them. Keep action eligibility consistent across related screens, including while validation or submission is pending.
+- Reuse shared design tokens, navigation and form components. Verify representative mobile, tablet and desktop layouts, keyboard access, visible focus, contrast and reduced-motion behavior. Target WCAG 2.2 AA and state the scope and limits of accessibility verification.
+- Review information architecture and visual hierarchy across each affected workflow. Remove navigation or actions that duplicate a primary path without adding context. Keep responsive layouts and action placement consistent, and visually inspect complete pages at representative widths for significant UI changes.
 
 ## Backend Standards
 

@@ -1,11 +1,8 @@
 .admin {
-  max-inline-size: 72rem;
-  margin-inline: auto;
-  padding: clamp(1rem, 4vw, 3rem);
   color: var(--forest-deep);
 }
 
-.masthead, .controls, .actions, .pagination {
+.masthead, .actions, .pagination {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -18,22 +15,17 @@
   border-bottom: 1px solid var(--line);
 }
 
-.brand {
-  font-size: 1.3rem;
-  font-weight: 700;
-}
-
-.brand span {
-  margin-inline-start: .4rem;
-}
-
 .panel {
-  margin-block: 1rem;
-  padding: clamp(.9rem, 3vw, 1.5rem);
+  margin-block: .85rem;
+  padding: clamp(.85rem, 2vw, 1.25rem);
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--panel-radius);
   background: var(--surface);
+  box-shadow: var(--surface-shadow);
 }
+
+.panel > h2:first-child { margin-block-start: 0; }
+.pagination { margin-block: .85rem .15rem; }
 
 .controls label, .fields {
   display: grid;
@@ -57,7 +49,9 @@
   grid-template-columns: minmax(0, 1fr) auto;
   gap: .65rem;
   padding: .85rem;
-  border-bottom: 1px solid var(--line);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
   overflow-wrap: anywhere;
 }
 
@@ -65,5 +59,4 @@
   .records li {
     grid-template-columns: 1fr;
   }
-  .controls > :is(label, app-field) { inline-size: 100%; }
 }

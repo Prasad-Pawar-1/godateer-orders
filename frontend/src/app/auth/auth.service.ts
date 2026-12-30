@@ -48,6 +48,7 @@ export class AuthService {
   readonly sessionRestoreError = this.restoreError.asReadonly();
   readonly signedIn = computed(() => this.token() !== null);
   private readonly role = signal<AccountRole | null>(null);
+  readonly accountRole = computed(() => this.signedIn() ? this.role() : null);
   readonly customerSignedIn = computed(() => this.signedIn() && this.role() === 'CUSTOMER');
   private accountId: string | null = null;
   private csrfReady = false;

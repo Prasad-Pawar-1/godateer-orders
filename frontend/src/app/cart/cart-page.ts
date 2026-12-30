@@ -64,7 +64,10 @@ export class CartPage implements OnInit {
   }
 
   ngOnInit(): void {
-    if (this.checkingOut) return;
+    if (this.checkingOut) {
+      this.destroy.onDestroy(() => this.api.clearCheckoutCount());
+      return;
+    }
     this.api.watchCart();
     if (!this.cart.isLoading()) this.cart.reload();
   }

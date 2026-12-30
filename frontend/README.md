@@ -60,6 +60,8 @@ The three product cards use separate crops from the supplied `GODATEER Oyster Mu
 
 `public/oyster-mushrooms.jpg`, the previous storefront image, is a resized copy of Zinnmann’s grey oyster mushroom photograph. [Original photograph and attribution](https://commons.wikimedia.org/wiki/File:20210719_Pleurotus_ostreatus_001-016.jpg) · [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
 
+`public/catalogue/oyster-mushroom-hero.webp` is an uncropped, WebP-optimized copy of the user-supplied image “Fresh Oyster Mushrooms in a Cane Basket.png”.
+
 ## Additional Resources
 
 For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.

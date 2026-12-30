@@ -1,7 +1,6 @@
-<main class="admin">
-  <header class="masthead"><a routerLink="/admin" class="brand">Godateer admin dashboard</a></header>
-  <h1>Customers</h1>
-  <form class="panel controls" [formGroup]="filters" (ngSubmit)="search($event)" novalidate>
+<main class="admin workspace">
+  <header class="page-heading"><h1>Customers</h1></header>
+  <form class="panel controls filter-grid" [formGroup]="filters" (ngSubmit)="search($event)" novalidate>
     <app-field fieldId="customers-query" label="Search name or email" [control]="filters.controls.query"
       [messages]="{ maxlength: 'Use up to 254 characters.' }">
       <input type="search" formControlName="query" maxlength="254">

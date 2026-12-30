@@ -6,22 +6,27 @@
 article {
   block-size: 100%;
   overflow: hidden;
-  border: 1px solid #d5cfb5;
-  border-radius: 0.75rem;
-  background: #fffaf0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  background: var(--surface);
+  box-shadow: var(--surface-shadow);
 }
 
 img {
   display: block;
   inline-size: 100%;
-  block-size: auto;
-  aspect-ratio: 2 / 3;
-  object-fit: cover;
-  object-position: center 57%;
+  block-size: clamp(14rem, 26vw, 19rem);
+  object-fit: contain;
   background: #eae2ce;
 }
 
 .details {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: flex-start;
   padding: clamp(1rem, 3vw, 1.5rem);
 }
 
@@ -69,6 +74,7 @@ p {
   font-weight: 650;
 }
 
-.availability.available { color: var(--forest); }
-.actions { margin-block-start: 0.65rem; }
+.availability.available { color: var(--forest); background: var(--status-surface); }
+.availability.unavailable { color: var(--error); background: #fbece8; }
+.actions { inline-size: 100%; margin-block-start: auto; padding-block-start: .75rem; }
 .actions:empty { display: none; }

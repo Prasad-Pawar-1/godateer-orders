@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, contentChild, effect, ElementRef, inject, input, Renderer2 } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, contentChild, effect, ElementRef, inject, input, Renderer2, signal } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { AbstractControl, FormControlName } from '@angular/forms';
 import { startWith, switchMap } from 'rxjs';
@@ -16,6 +16,12 @@ import { startWith, switchMap } from 'rxjs';
         <p class="field-error" [id]="fieldId() + '-error'">* {{ message }}</p>
       }
     </div>
+    @if (password()) {
+      <button class="password-toggle secondary" type="button" [attr.aria-controls]="fieldId()"
+        [attr.aria-label]="(visible() ? 'Hide ' : 'Show ') + label()" (click)="visible.update(value => !value)">
+        {{ visible() ? 'Hide password' : 'Show password' }}
+      </button>
+    }
   `,
 })
 export class Field {
@@ -24,6 +30,8 @@ export class Field {
   readonly control = input.required<AbstractControl>();
   readonly required = input(false);
   readonly hint = input('');
+  readonly password = input(false);
+  protected readonly visible = signal(false);
   readonly messages = input<Record<string, string>>({});
   private readonly element = contentChild(FormControlName, { read: ElementRef<HTMLElement> });
   private readonly formControl = contentChild(FormControlName);
@@ -48,6 +56,7 @@ export class Field {
       const id = this.fieldId();
       const invalid = !!this.error();
       this.renderer.setAttribute(field, 'id', id);
+      if (this.password()) this.renderer.setProperty(field, 'type', this.visible() ? 'text' : 'password');
       const controlName = this.formControl()?.name;
       if (controlName != null) this.renderer.setAttribute(field, 'data-form-control', String(controlName));
       this.renderer.setAttribute(field, 'aria-invalid', String(invalid));

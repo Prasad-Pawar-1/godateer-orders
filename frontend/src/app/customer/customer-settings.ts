@@ -1,9 +1,9 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, inject, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, inject, input, output, signal } from '@angular/core';
 import { rxResource, takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { Router } from '@angular/router';
 import { finalize, Observable } from 'rxjs';
-import { AuthService } from '../auth/auth.service';
+import { AccountProfile, AuthService } from '../auth/auth.service';
 import { Field } from '../ui/field';
 import { problemDetail, setFieldError, validateForm } from '../ui/form-feedback';
 import { Modal } from '../ui/modal';
@@ -20,6 +20,8 @@ type Editor = { kind: 'profile' | 'password' } |
   templateUrl: './customer-settings.html',
 })
 export class CustomerSettings {
+  readonly account = input.required<AccountProfile>();
+  readonly showAddressesInitially = input(false);
   readonly profileChanged = output<string>();
   private readonly api = inject(CustomerApi);
   private readonly auth = inject(AuthService);
@@ -27,8 +29,14 @@ export class CustomerSettings {
   private readonly destroy = inject(DestroyRef);
   private readonly fb = inject(NonNullableFormBuilder);
 
-  protected readonly profile = rxResource({ stream: () => this.api.profile() });
-  protected readonly addresses = rxResource({ stream: () => this.api.addresses() });
+  protected readonly profile = signal<CustomerProfile | null>(null);
+  protected readonly profileLoading = signal(false);
+  protected readonly profileError = signal(false);
+  protected readonly addressesVisible = signal(false);
+  protected readonly addresses = rxResource({
+    params: () => this.addressesVisible() || this.showAddressesInitially() ? true : undefined,
+    stream: () => this.api.addresses(),
+  });
   protected readonly editor = signal<Editor | null>(null);
   protected readonly pending = signal(false);
   protected readonly error = signal('');
@@ -62,9 +70,20 @@ export class CustomerSettings {
     { key: 'pinCode', label: 'PIN code', max: 6, required: true, numeric: true },
   ];
 
-  protected editProfile(profile: CustomerProfile): void {
-    this.profileForm.reset({ name: profile.name, contactNumber: profile.contactNumber ?? '' });
-    this.open({ kind: 'profile' });
+  protected editProfile(): void {
+    if (this.profileLoading() || this.pending()) return;
+    this.profileLoading.set(true);
+    this.profileError.set(false);
+    this.api.profile().pipe(
+      takeUntilDestroyed(this.destroy), finalize(() => this.profileLoading.set(false)),
+    ).subscribe({
+      next: profile => {
+        this.profile.set(profile);
+        this.profileForm.reset({ name: profile.name, contactNumber: profile.contactNumber ?? '' });
+        this.open({ kind: 'profile' });
+      },
+      error: () => this.profileError.set(true),
+    });
   }
 
   protected editPassword(): void {
@@ -93,7 +112,7 @@ export class CustomerSettings {
     if (this.pending() || !validateForm(this.profileForm, event.target)) return;
     this.run(this.api.updateProfile(this.profileForm.getRawValue()), profile => {
       this.close();
-      this.profile.reload();
+      this.profile.set(profile);
       this.profileChanged.emit(profile.name);
       this.notice.set('Profile saved.');
     }, detail => {
@@ -146,7 +165,8 @@ export class CustomerSettings {
 
   private addressSaved(message: string): void {
     this.close();
-    this.addresses.reload();
+    if (this.addressesVisible() || this.showAddressesInitially()) this.addresses.reload();
+    else this.addressesVisible.set(true);
     this.notice.set(message);
   }
 

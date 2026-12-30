@@ -1,11 +1,7 @@
-<main class="admin">
-  <header class="masthead">
-    <a class="brand" routerLink="/">Godateer <span lang="mr">गोदातीर</span></a>
-    <nav aria-label="Administrator navigation"><a routerLink="/admin">Admin dashboard</a></nav>
-  </header>
-  <h1>Products and inventory</h1>
+<main class="admin workspace">
+  <header class="page-heading"><h1>Products and inventory</h1></header>
 
-  <form class="panel inventory-grid" [formGroup]="filters" (ngSubmit)="search($event)" novalidate>
+  <form class="panel filter-grid" [formGroup]="filters" (ngSubmit)="search($event)" novalidate>
     <app-field fieldId="product-search" label="Search name or SKU" [control]="filters.controls.query"
       [messages]="{ maxlength: 'Use up to 200 characters.' }">
       <input type="search" formControlName="query" maxlength="200">

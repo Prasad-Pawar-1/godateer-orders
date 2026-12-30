@@ -1,6 +1,6 @@
 import { DOCUMENT } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { DestroyRef, inject, Injectable, signal } from '@angular/core';
+import { computed, DestroyRef, inject, Injectable, signal } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { Observable, switchMap, tap } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
@@ -28,6 +28,11 @@ export class CartApi {
   private readonly window = inject(DOCUMENT).defaultView;
   private readonly channel = this.openChannel();
   readonly changes = signal(0);
+  private readonly checkoutCount = signal<{ account: string; count: number } | null>(null);
+  readonly checkoutCartCount = computed(() => {
+    const summary = this.checkoutCount();
+    return this.auth.signedIn() && summary?.account === this.auth.activeAccountId() ? summary.count : null;
+  });
   private remoteChanges = 0;
   private readonly cartRequested = signal(false);
   readonly cart = rxResource({
@@ -64,8 +69,15 @@ export class CartApi {
   remove(id: number) { return this.write(() => this.http.delete<Cart>(`${CART}/items/${id}`)); }
   clear() { return this.write(() => this.http.delete<Cart>(CART)); }
   checkout(addressId: number | null) {
-    return this.http.get<Checkout>('/api/customer/checkout', { params: addressId === null ? {} : { addressId } });
+    return this.http.get<Checkout>('/api/customer/checkout', { params: addressId === null ? {} : { addressId } }).pipe(
+      tap(({ cart }) => {
+        const account = this.auth.activeAccountId();
+        if (account) this.checkoutCount.set({ account, count: cart.count });
+      }),
+    );
   }
+
+  clearCheckoutCount(): void { this.checkoutCount.set(null); }
 
   purchased() {
     this.cart.reload();

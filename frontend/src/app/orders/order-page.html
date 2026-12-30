@@ -1,14 +1,13 @@
-<main class="order-page">
-  <nav class="account-actions" aria-label="Orders">
-    <a [routerLink]="staff ? '/admin' : '/account'">{{ staff ? 'Staff dashboard' : 'My account' }}</a>
-    @if (id) { <a [routerLink]="base">Back to orders</a> }
-  </nav>
-  <h1>{{ id ? 'Order details' : staff ? 'Manage orders' : 'My orders' }}</h1>
+<main class="order-page workspace">
+  <header class="page-heading">
+    <h1>{{ id ? 'Order details' : staff ? 'Manage orders' : 'My orders' }}</h1>
+    @if (id) { <a class="secondary-link" [routerLink]="base">Back to orders</a> }
+  </header>
   @if (notice()) { <p role="status" class="feedback">{{ notice() }}</p> }
   @if (error() && !target()) { <p role="alert" class="error feedback">{{ error() }}</p> }
   @if (!id) {
     @if (staff) {
-      <form class="account-section account-fields" [formGroup]="filters" (ngSubmit)="search($event)" novalidate>
+      <form class="account-section filter-grid" [formGroup]="filters" (ngSubmit)="search($event)" novalidate>
         <app-field label="Order number, customer name or email" fieldId="order-search" [control]="filters.controls.query"
           [messages]="{ maxlength: 'Enter at most 254 characters.' }"><input formControlName="query" type="search"></app-field>
         <label>Status <select formControlName="status"><option value="">All</option>
@@ -23,15 +22,18 @@
     @if (orders.isLoading()) { <p role="status">Loading orders…</p> }
     @else if (orders.error()) { <p role="alert">Could not load orders.</p><button (click)="orders.reload()">Try again</button> }
     @else if (orders.hasValue()) {
+      <div class="record-grid">
       @for (row of orders.value().items; track row.id) {
         <article class="account-section">
           <h2><a [routerLink]="[base, row.id]">{{ row.orderNumber }}</a></h2>
           <p>{{ row.createdAt | date:'medium' }} · {{ row.totalPaise / 100 | currency:'INR' }}</p>
-          <p>{{ label(row.status) }} · Cash on delivery · {{ label(row.paymentStatus) }}</p>
+          <p><span class="order-status" [attr.data-status]="row.status">{{ label(row.status) }}</span>
+            · Cash on delivery · {{ label(row.paymentStatus) }}</p>
           @if (staff) { <p>{{ row.customerName }}</p> }
         </article>
-      } @empty { <p>No orders found.</p> }
-      <nav class="account-actions" aria-label="Order pages">
+      } @empty { <p class="empty-state">No orders found.</p> }
+      </div>
+      <nav class="account-actions pagination" aria-label="Order pages">
         <button [disabled]="query().page === 0" (click)="page(-1)">Previous</button>
         <span>Page {{ query().page + 1 }}</span>
         <button [disabled]="!orders.value().hasNext" (click)="page(1)">Next</button>
@@ -42,7 +44,7 @@
   @else if (detail.hasValue()) {
     @let order = detail.value();
     <section class="account-section">
-      <h2>{{ order.summary.orderNumber }} <small class="order-status">{{ label(order.summary.status) }}</small></h2>
+      <h2>{{ order.summary.orderNumber }} <small class="order-status" [attr.data-status]="order.summary.status">{{ label(order.summary.status) }}</small></h2>
       @if (order.summary.status === 'PLACED') { <p>Order received. Awaiting staff confirmation.</p> }
       <p>{{ order.summary.createdAt | date:'medium' }} · Cash on delivery · {{ label(order.summary.paymentStatus) }}</p>
       @if (staff) { <p>Customer: {{ order.summary.customerName }}</p> }
@@ -63,7 +65,7 @@
     </section>
     <section class="account-section">
       <h2>Status history</h2>
-      <ol>
+      <ol class="order-timeline" role="list">
         @for (event of order.history; track $index) {
           <li><strong>{{ label(event.newStatus) }}</strong> · {{ event.createdAt | date:'medium' }}
             @if (event.reason) { <p>{{ event.reason }}</p> }
@@ -91,7 +93,10 @@
         }
         @if (error()) { <p role="alert" class="error">{{ error() }}</p> }
         <div class="account-actions">
-          <button type="submit" [disabled]="pending()">{{ pending() ? 'Saving…' : 'Confirm change' }}</button>
+          <button type="submit" [disabled]="pending()">
+            {{ pending() ? 'Saving…' : target() === 'DELIVERED' ? 'Confirm cash collection' :
+              target() === 'CANCELLED' ? 'Confirm cancellation' : 'Update order status' }}
+          </button>
           <button type="button" class="secondary" [disabled]="pending()" (click)="target.set('')">Back</button>
         </div>
       </form>
