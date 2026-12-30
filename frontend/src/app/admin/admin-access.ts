@@ -7,7 +7,7 @@ import { Router, RouterLink } from '@angular/router';
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: './admin.scss',
   template: `
-    <main class="admin">
+    <main class="admin workspace">
       @if (denied) {
         <h1>Administrator access denied</h1>
         <p>Your account does not have access to this page.</p>

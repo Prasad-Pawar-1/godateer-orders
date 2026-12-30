@@ -1,5 +1,5 @@
 <main>
-  <a routerLink="/" fragment="catalogue">Browse catalogue</a>
+  <app-brand-lockup />
   <h1>Sign in</h1>
   @if (cartSignIn) { <p role="status">Sign in with a customer account to shop. You can add products after signing in.</p> }
   @if (passwordChanged) { <p role="status" class="feedback">Password changed. Sign in with your new password.</p> }
@@ -9,7 +9,7 @@
         [messages]="{ email: 'Enter a valid email address.' }">
         <input type="text" inputmode="email" autocomplete="username" formControlName="email" autocapitalize="none" spellcheck="false" required>
       </app-field>
-      <app-field fieldId="password" label="Password" [control]="form.controls.password" [required]="true"
+      <app-field [password]="true" fieldId="password" label="Password" [control]="form.controls.password" [required]="true"
         [messages]="{ password: 'Enter your password using up to 128 characters.' }">
         <input type="password" autocomplete="current-password" formControlName="password" required>
       </app-field>
@@ -30,5 +30,4 @@
   </div>
   <p><a routerLink="/resend-verification">Resend verification email</a></p>
   <p><a routerLink="/forgot-password">Forgot your password?</a></p>
-  <p><a routerLink="/register">Create a customer account</a></p>
 </main>

@@ -5,11 +5,21 @@ main {
   padding: clamp(1rem, 5vw, 2.5rem);
   color: var(--gray-900);
 }
+main {
+  inline-size: min(32rem, calc(100% - 2rem));
+  margin-block: clamp(1.25rem, 4vw, 3.5rem);
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  background: var(--surface);
+  box-shadow: var(--surface-shadow);
+  overflow-wrap: anywhere;
+}
 
 h1 {
   font-size: clamp(1.75rem, 6vw, 2.5rem);
   font-weight: 500;
   font-family: var(--heading-font);
+  margin-block: 0 1.1rem;
 }
 
 fieldset {
@@ -25,13 +35,4 @@ button {
   margin-block-start: 0.35rem;
 }
 
-dl {
-  padding: 1rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-  overflow-wrap: anywhere;
-}
-
-dt { font-weight: 650; }
-dd { margin: 0 0 0.75rem; }
+main > p:empty, main > div:empty { margin: 0; }

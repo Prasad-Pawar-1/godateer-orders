@@ -6,6 +6,7 @@ import { RouterTestingHarness } from '@angular/router/testing';
 import { routes } from '../app.routes';
 import { authInterceptor } from '../auth/auth.interceptor';
 import { AuthService } from '../auth/auth.service';
+import { SiteNavigation } from '../ui/site-navigation';
 
 describe('Checkout preview', () => {
   it('revalidates checkout conflicts and requires consent to resolve stock and price issues', async () => {
@@ -264,7 +265,8 @@ describe('Checkout preview', () => {
     expect(TestBed.inject(Router).url).toBe('/checkout');
 
     await harness.navigateByUrl('/');
-    http.expectOne('/actuator/health').flush({ status: 'UP' });
+    const header = TestBed.createComponent(SiteNavigation);
+    header.detectChanges();
     http.expectOne('/api/products').flush([{
       id: 2, name: 'Mushrooms', sku: 'TEST-200', slug: 'test-pack', pricePaise: 5900,
       packWeightGrams: 200, description: 'Test pack', inStock: true,
@@ -280,7 +282,8 @@ describe('Checkout preview', () => {
     change.flush({ ...cart, count: 3 });
     harness.detectChanges();
     expect(harness.routeNativeElement!.textContent).toContain('Packet added to your cart.');
-    expect(harness.routeNativeElement!.textContent).toContain('Cart  (3)');
+    header.detectChanges();
+    expect(header.nativeElement.querySelector('.cart-navigation')?.textContent).toContain('(3)');
 
     add.click();
     http.expectOne({ method: 'POST', url: '/api/customer/cart/items/2' })

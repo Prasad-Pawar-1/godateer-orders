@@ -77,11 +77,20 @@ describe('Customer account management', () => {
     const customer = { id: 7, name: 'Test customer', email: 'customer@example.test', role: 'CUSTOMER' };
     await vi.waitFor(() => http.expectOne('/api/auth/me').flush(customer));
     await navigation;
-    click('Manage profile and addresses');
-    await vi.waitFor(() => {
-      harness.detectChanges();
-      http.expectOne('/api/customer/profile').flush({ ...customer, contactNumber: null, emailVerifiedAt: '2026-12-29T12:00:00Z' });
-    });
+    harness.detectChanges();
+    const page = harness.routeNativeElement!;
+    for (const section of ['Personal information', 'Delivery addresses', 'Password and security', 'Order history']) {
+      expect(page.textContent).toContain(section);
+    }
+    expect(page.querySelector('a[href="/cart"]')).toBeNull();
+    http.expectNone('/api/customer/profile');
+    http.expectNone('/api/customer/addresses');
+    click('Edit profile');
+    http.expectOne('/api/customer/profile').flush({ ...customer, contactNumber: '9876543210' });
+    harness.detectChanges();
+    expect(page.querySelector<HTMLInputElement>('#profile-phone')?.value).toBe('9876543210');
+    click('Cancel');
+    click('View saved addresses');
     await vi.waitFor(() => http.expectOne('/api/customer/addresses').flush([]));
     harness.detectChanges();
     expect(harness.routeNativeElement!.textContent).toContain('No delivery addresses saved.');

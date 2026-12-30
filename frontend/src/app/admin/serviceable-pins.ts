@@ -2,7 +2,6 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 import { rxResource, takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
-import { RouterLink } from '@angular/router';
 import { finalize, Observable, switchMap } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
 import { Field } from '../ui/field';
@@ -13,13 +12,12 @@ const URL = '/api/admin/serviceable-pins';
 
 @Component({
   selector: 'app-serviceable-pins',
-  imports: [RouterLink, ReactiveFormsModule, Field],
+  imports: [ReactiveFormsModule, Field],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: './admin.scss',
   template: `
-    <main class="admin">
-      <a routerLink="/admin">Admin dashboard</a>
-      <h1>Serviceable PIN codes</h1>
+    <main class="admin workspace">
+      <header class="page-heading"><h1>Serviceable PIN codes</h1></header>
       <section class="panel">
         <h2>Add a delivery PIN code</h2>
         <form class="fields" [formGroup]="form" (ngSubmit)="add($event)" novalidate>

@@ -4,7 +4,7 @@ Godateer Orders is a planned mobile-first ordering and inventory management appl
 
 ## Project status
 
-The Angular frontend and Spring Boot backend are scaffolded. The frontend displays the backend health status during local development.
+The Angular storefront uses the Spring Boot backend for catalogue, account and ordering workflows.
 
 ## Planned technology stack
 
@@ -65,7 +65,7 @@ npm.cmd ci
 npm.cmd start
 ```
 
-Open `http://localhost:4200`. The Angular development server forwards `/actuator/health` to Spring Boot on port 8080. With a healthy backend, the page displays `Backend health: UP`.
+Open `http://localhost:4200` for the storefront. To check backend health during development, open `http://localhost:8080/actuator/health` directly.
 
 ### Backend environment variables
 

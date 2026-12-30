@@ -2,7 +2,6 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
-import { RouterLink } from '@angular/router';
 import { BehaviorSubject, catchError, map, Observable, of, startWith, switchMap } from 'rxjs';
 import { validEmail, validName } from '../auth/auth-validation';
 import { AdminApi, Administrator, AdminPage, AdminQuery } from './admin-api';
@@ -16,7 +15,7 @@ type Results =
 
 @Component({
   selector: 'app-admin-accounts',
-  imports: [ReactiveFormsModule, RouterLink, Field, Modal],
+  imports: [ReactiveFormsModule, Field, Modal],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './admin-accounts.html',
   styleUrl: './admin.scss',

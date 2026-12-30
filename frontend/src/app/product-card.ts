@@ -17,7 +17,7 @@ const PRODUCT_PHOTOS = new Map([
     @let item = product();
     <article>
       @if (photo(); as source) {
-        <img [ngSrc]="source" width="510" height="800" [alt]="'Godateer pack of ' + item.name">
+        <img [ngSrc]="source" width="510" height="800" disableOptimizedSrcset [alt]="'Godateer pack of ' + item.name">
       }
       <div class="details">
         <h2>{{ item.name }}</h2>
@@ -31,7 +31,7 @@ const PRODUCT_PHOTOS = new Map([
             {{ item.lowStockPackets == null ? 'In stock' : 'Only ' + item.lowStockPackets + ' packets left' }}
           </p>
         } @else if (!shopActions()) {
-          <p class="availability">Out of stock</p>
+          <p class="availability unavailable">Out of stock</p>
         }
         <div class="actions"><ng-content /></div>
       </div>

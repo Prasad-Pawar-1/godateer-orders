@@ -1,43 +1,65 @@
-<section class="account-section" aria-labelledby="profile-title">
-  <h2 id="profile-title">Customer profile</h2>
-  @if (profile.isLoading()) { <p role="status">Loading profile…</p> }
-  @else if (profile.error()) {
-    <p role="alert">Could not load your profile.</p><button type="button" (click)="profile.reload()">Retry profile</button>
-  } @else if (profile.hasValue()) {
-    @let item = profile.value();
-    <p>{{ item.emailVerifiedAt ? 'Email verified' : 'Email not yet verified' }}</p>
-    <p>Contact number: {{ item.contactNumber || 'Not provided' }}</p>
-    <div class="account-actions">
-      <button type="button" [disabled]="pending()" (click)="editProfile(item)">Edit profile</button>
-      <button type="button" class="secondary" [disabled]="pending()" (click)="editPassword()">Change password</button>
-    </div>
-  }
+<section class="workspace-section" aria-labelledby="profile-title">
+  <div class="section-heading">
+    <h2 id="profile-title">Personal information</h2>
+    <button type="button" class="secondary" [disabled]="pending() || profileLoading()" (click)="editProfile()">
+      {{ profileLoading() ? 'Loading profile…' : 'Edit profile' }}
+    </button>
+  </div>
+  <dl class="account-facts">
+    <div><dt>Name</dt><dd>{{ account().name }}</dd></div>
+    <div><dt>Email</dt><dd>{{ account().email }}</dd></div>
+    @if (profile(); as savedProfile) {
+      <div><dt>Contact number</dt><dd>{{ savedProfile.contactNumber || 'Not provided' }}</dd></div>
+      <div><dt>Email status</dt><dd>{{ savedProfile.emailVerifiedAt ? 'Verified' : 'Not yet verified' }}</dd></div>
+    }
+  </dl>
+  @if (profileError()) { <p role="alert" class="error feedback">Could not load the editable profile. Try Edit profile again.</p> }
 </section>
 
-<section class="account-section" aria-labelledby="addresses-title">
-  <h2 id="addresses-title">Delivery addresses</h2>
-  <button type="button" [disabled]="pending()" (click)="editAddress(null)">Add address</button>
-  @if (addresses.isLoading()) { <p role="status">Loading addresses…</p> }
-  @else if (addresses.error()) {
-    <p role="alert">Could not load your addresses.</p><button type="button" (click)="addresses.reload()">Retry addresses</button>
-  } @else if (addresses.hasValue()) {
-    @for (address of addresses.value(); track address.id) {
-      <article class="account-section">
-        <h3>{{ address.label }} @if (address.isDefault) { <small>· Default</small> }</h3>
-        <p>{{ address.recipientName }} · {{ address.contactNumber }}<br>
-          {{ address.line1 }} @if (address.line2) { <br>{{ address.line2 }} }
-          @if (address.landmark) { <br>{{ address.landmark }} }
-          <br>{{ address.locality }}, {{ address.district }}, {{ address.state }} {{ address.pinCode }}</p>
-        <div class="account-actions">
-          <button type="button" [disabled]="pending()" (click)="editAddress(address)">Edit</button>
-          @if (!address.isDefault) {
-            <button type="button" class="secondary" [disabled]="pending()" (click)="makeDefault(address)">Set as default</button>
-          }
-          <button type="button" class="secondary" [disabled]="pending()" (click)="open({ kind: 'remove', address })">Remove</button>
-        </div>
-      </article>
-    } @empty { <p>No delivery addresses saved.</p> }
-  }
+<section class="workspace-section" aria-labelledby="addresses-title">
+  <div class="section-heading">
+    <h2 id="addresses-title">Delivery addresses</h2>
+    <div class="account-actions">
+      @if (!addressesVisible() && !showAddressesInitially()) {
+        <button type="button" class="secondary" aria-controls="saved-addresses" (click)="addressesVisible.set(true)">View saved addresses</button>
+      }
+      <button type="button" [disabled]="pending() || profileLoading()" (click)="editAddress(null)">Add address</button>
+    </div>
+  </div>
+  <div id="saved-addresses">
+    @if (addresses.isLoading()) { <p role="status">Loading addresses…</p> }
+    @else if (addresses.error()) {
+      <p role="alert">Could not load your addresses.</p><button type="button" (click)="addresses.reload()">Retry addresses</button>
+    } @else if (addresses.hasValue()) {
+      <div class="address-list">
+        @for (address of addresses.value(); track address.id) {
+          <article class="address-entry">
+            <h3>{{ address.label }} @if (address.isDefault) { <small class="status-chip">Default</small> }</h3>
+            <p>{{ address.recipientName }} · {{ address.contactNumber }}<br>
+              {{ address.line1 }} @if (address.line2) { <br>{{ address.line2 }} }
+              @if (address.landmark) { <br>{{ address.landmark }} }
+              <br>{{ address.locality }}, {{ address.district }}, {{ address.state }} {{ address.pinCode }}</p>
+            <div class="account-actions">
+              <button type="button" class="secondary" [disabled]="pending() || profileLoading()" (click)="editAddress(address)"
+                [attr.aria-label]="'Edit ' + address.label">Edit</button>
+              @if (!address.isDefault) {
+                <button type="button" class="secondary" [disabled]="pending() || profileLoading()" (click)="makeDefault(address)">Set as default</button>
+              }
+              <button type="button" class="secondary" [disabled]="pending() || profileLoading()" (click)="open({ kind: 'remove', address })"
+                [attr.aria-label]="'Remove ' + address.label">Remove</button>
+            </div>
+          </article>
+        } @empty { <p class="empty-state">No delivery addresses saved.</p> }
+      </div>
+    }
+  </div>
+</section>
+
+<section class="workspace-section" aria-labelledby="security-title">
+  <div class="section-heading">
+    <h2 id="security-title">Password and security</h2>
+    <button type="button" class="secondary" [disabled]="pending() || profileLoading()" (click)="editPassword()">Change password</button>
+  </div>
 </section>
 @if (notice()) { <p role="status" class="feedback">{{ notice() }}</p> }
 @if (!editor() && error()) { <p role="alert" class="error feedback">{{ error() }}</p> }
@@ -72,16 +94,16 @@
       <p>Changing your password signs you out on all devices.</p>
       <form [formGroup]="passwordForm" (ngSubmit)="savePassword($event)" novalidate>
         <fieldset class="account-fields" [disabled]="pending()">
-          <app-field fieldId="current-password" label="Current password" [control]="passwordForm.controls.currentPassword"
+          <app-field [password]="true" fieldId="current-password" label="Current password" [control]="passwordForm.controls.currentPassword"
             [required]="true" [messages]="{ password: 'Enter your current password (up to 128 characters).' }">
             <input type="password" autocomplete="current-password" formControlName="currentPassword" required autofocus>
           </app-field>
-          <app-field fieldId="new-password" label="New password" [control]="passwordForm.controls.newPassword"
+          <app-field [password]="true" fieldId="new-password" label="New password" [control]="passwordForm.controls.newPassword"
             [required]="true" [messages]="{ password: 'Use 15–128 characters.' }" hint="Use 15–128 characters.">
             <input type="password" autocomplete="new-password" formControlName="newPassword" required
               (input)="passwordForm.controls.confirmation.updateValueAndValidity()">
           </app-field>
-          <app-field fieldId="confirm-password" label="Confirm password" [control]="passwordForm.controls.confirmation"
+          <app-field [password]="true" fieldId="confirm-password" label="Confirm password" [control]="passwordForm.controls.confirmation"
             [required]="true" [messages]="{ mismatch: 'Enter the same password again.' }">
             <input type="password" autocomplete="new-password" formControlName="confirmation" required>
           </app-field>

@@ -48,7 +48,6 @@ describe('Session startup', () => {
     await router.navigateByUrl('/');
     fixture.detectChanges();
     http.expectOne('/api/products').flush([]);
-    http.expectOne('/actuator/health').flush({ status: 'UP' });
   }
 
   async function refreshRequest() {
@@ -80,7 +79,6 @@ describe('Session startup', () => {
     await router.navigateByUrl('/');
     fixture.detectChanges();
     http.expectOne('/api/products').flush([]);
-    http.expectOne('/actuator/health').flush({ status: 'UP' });
     http.expectNone('/api/auth/refresh');
   });
 
@@ -119,6 +117,8 @@ describe('Session startup', () => {
     await openCatalogue();
     fixture.detectChanges();
     expect(fixture.nativeElement.querySelector('a[href="/login"]')).not.toBeNull();
+    expect(fixture.nativeElement.querySelector('a[href="/register"]')).not.toBeNull();
+    expect(fixture.nativeElement.querySelectorAll('nav[aria-label="Main navigation"]')).toHaveLength(1);
     http.expectNone('/api/auth/csrf');
     http.expectNone('/api/auth/refresh');
     http.expectNone('/api/auth/me');

@@ -1,131 +1,53 @@
-:host {
-  display: flex;
-  min-block-size: 100dvh;
-  flex-direction: column;
-}
-
+:host { display: block; }
 .frame {
   box-sizing: border-box;
-  inline-size: min(100%, 82rem);
+  inline-size: min(100%, var(--page-width));
   margin-inline: auto;
-  padding-inline: clamp(1rem, 5vw, 4rem);
+  padding-inline: var(--page-gutter);
 }
 
-.site-header {
-  border-bottom: 1px solid var(--line);
-}
-
-.header-inner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding-block: 0.9rem;
-}
-
-.brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.55rem;
+.storefront-intro {
+  display: grid;
+  gap: .9rem;
+  margin-block: clamp(.75rem, 2vw, 1.5rem);
+  padding: clamp(.8rem, 2.2vw, 1.5rem);
+  border: 1px solid var(--line);
+  border-radius: var(--panel-radius);
+  background: var(--surface);
   color: var(--forest-deep);
-  font: 700 1.2rem/1 var(--heading-font);
-  text-decoration: none;
 }
 
-.brand small {
+.intro-copy { align-self: center; padding: .25rem .2rem; }
+.intro-copy h1 {
+  margin: 0;
+  max-inline-size: 20ch;
+  font-size: clamp(1.8rem, 3.7vw, 3.25rem);
+  letter-spacing: -.025em;
+  text-wrap: balance;
+}
+
+.intro-copy p { max-inline-size: 43ch; margin-block: .65rem .85rem; color: var(--gray-700); }
+.intro-photo { min-inline-size: 0; margin: 0; align-self: center; }
+.intro-photo img {
   display: block;
-  margin-block-start: 0.24rem;
-  color: var(--earth);
-  font: 600 0.78rem/1.25 system-ui, sans-serif;
+  inline-size: 100%;
+  block-size: auto;
+  aspect-ratio: 2 / 1;
+  object-fit: cover;
+  object-position: center 55%;
+  border-radius: var(--radius);
 }
 
-.brand-mark {
-  display: grid;
-  inline-size: 2.25rem;
-  block-size: 2.25rem;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--forest);
-  color: var(--cream);
-}
+.catalogue-title { font-size: clamp(1.5rem, 3vw, 2.15rem); margin-block: 1rem; scroll-margin-block-start: 1rem; }
+.product-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--grid-gap); padding-block-end: 2rem; }
+.product-grid button { inline-size: 100%; }
+.retry { margin-block-end: 1rem; }
 
-nav {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: clamp(0.45rem, 2vw, 1.25rem);
+@media (min-width: 39rem) {
+  .storefront-intro { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(1.1rem, 3vw, 2.5rem); }
+  .intro-copy { padding-inline-start: clamp(.25rem, 2vw, 1.75rem); }
+  .product-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-
-nav a {
-  display: inline-flex;
-  min-block-size: 2.75rem;
-  align-items: center;
-  border-radius: 0.3rem;
-  padding-inline: 0.55rem;
-  color: var(--forest);
-  font-size: 0.85rem;
-  font-weight: 700;
-  text-decoration: none;
-}
-
-nav a:hover {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
-}
-
-nav .account-link {
-  padding-inline: 0.8rem;
-  background: var(--forest);
-  color: white;
-}
-
-nav .account-link:hover {
-  background: var(--forest-deep);
-}
-
-.eyebrow {
-  margin: clamp(2.5rem, 6vw, 5rem) 0 1.25rem;
-  color: #48552d;
-  font: 600 clamp(1.8rem, 5vw, 3.25rem)/1.1 var(--heading-font);
-}
-
-.product-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: clamp(1rem, 3vw, 2rem);
-  padding-block-end: clamp(2rem, 5vw, 4rem);
-}
-
-@media (min-width: 36rem) {
-  .product-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (min-width: 58rem) {
-  .product-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-.retry {
-  margin-block-end: 1rem;
-}
-
-.site-footer {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 0.5rem 1rem;
-  margin-block-start: auto;
-  padding-block: 1.1rem;
-  color: var(--gray-700);
-  font-size: 0.85rem;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  nav a {
-    transition: background-color 150ms ease;
-  }
+@media (min-width: 59rem) {
+  .product-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

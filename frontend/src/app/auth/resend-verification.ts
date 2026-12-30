@@ -1,3 +1,4 @@
+import { BrandLockup } from '../ui/brand-lockup';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -9,12 +10,12 @@ import { validEmail } from './auth-validation';
 
 @Component({
   selector: 'app-resend-verification',
-  imports: [ReactiveFormsModule, RouterLink, Field],
+  imports: [BrandLockup, ReactiveFormsModule, RouterLink, Field],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: './auth-form.scss',
   template: `
     <main>
-      <a routerLink="/login">Back to sign in</a>
+      <app-brand-lockup />
       <h1>Resend verification email</h1>
       @if (state() !== 'accepted') {
         <form [formGroup]="form" (ngSubmit)="submit($event)" novalidate>
@@ -40,6 +41,7 @@ import { validEmail } from './auth-validation';
           <p class="error">Your request could not be submitted. Try again.</p>
         }
       </div>
+      <a class="secondary-link" routerLink="/login">Back to sign in</a>
     </main>
   `,
 })

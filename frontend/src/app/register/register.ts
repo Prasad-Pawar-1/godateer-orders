@@ -1,3 +1,4 @@
+import { BrandLockup } from '../ui/brand-lockup';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -38,7 +39,7 @@ function submissionError(error: unknown): string {
 
 @Component({
   selector: 'app-register',
-  imports: [ReactiveFormsModule, RouterLink, Field],
+  imports: [BrandLockup, ReactiveFormsModule, RouterLink, Field],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './register.html',
   styleUrl: '../auth/auth-form.scss',

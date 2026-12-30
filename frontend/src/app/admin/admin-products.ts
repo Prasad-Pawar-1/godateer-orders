@@ -3,7 +3,6 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { afterNextRender, ChangeDetectionStrategy, Component, DestroyRef, ElementRef, inject, Injector, signal } from '@angular/core';
 import { rxResource, takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AbstractControl, NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
-import { RouterLink } from '@angular/router';
 import { finalize } from 'rxjs';
 import { InventoryApi, ManagedProduct, StockAdjustment } from './inventory-api';
 import { Field } from '../ui/field';
@@ -14,7 +13,7 @@ const MAX_PACKETS = 2147483647;
 
 @Component({
   selector: 'app-admin-products',
-  imports: [ReactiveFormsModule, RouterLink, CurrencyPipe, DatePipe, Field, Modal],
+  imports: [ReactiveFormsModule, CurrencyPipe, DatePipe, Field, Modal],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrls: ['./admin.scss', './admin-products.scss'],
   templateUrl: './admin-products.html',

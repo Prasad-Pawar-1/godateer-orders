@@ -1,3 +1,4 @@
+import { BrandLockup } from '../ui/brand-lockup';
 import { Location } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, inject, signal } from '@angular/core';
@@ -12,12 +13,12 @@ import { validateForm } from '../ui/form-feedback';
 
 @Component({
   selector: 'app-password-recovery',
-  imports: [ReactiveFormsModule, RouterLink, Field],
+  imports: [BrandLockup, ReactiveFormsModule, RouterLink, Field],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styleUrl: './auth-form.scss',
   template: `
     <main>
-      <a routerLink="/login">Back to sign in</a>
+      <app-brand-lockup />
       <h1>{{ resetting ? 'Choose a new password' : 'Forgot your password?' }}</h1>
       @if (complete()) {
         <p role="status" class="feedback">{{ resetting ? 'Password changed. Sign in with your new password.'
@@ -27,12 +28,12 @@ import { validateForm } from '../ui/form-feedback';
       } @else if (resetting) {
         <form [formGroup]="passwords" (ngSubmit)="submit($event)" novalidate>
           <fieldset [disabled]="pending()">
-            <app-field fieldId="reset-password" label="New password" [control]="passwords.controls.password" [required]="true"
+            <app-field [password]="true" fieldId="reset-password" label="New password" [control]="passwords.controls.password" [required]="true"
               hint="Use 15–128 characters." [messages]="{ password: 'Use 15–128 characters.' }">
               <input type="password" autocomplete="new-password" formControlName="password" required
                 (input)="passwords.controls.confirmation.updateValueAndValidity()">
             </app-field>
-            <app-field fieldId="reset-confirm" label="Confirm password" [control]="passwords.controls.confirmation" [required]="true"
+            <app-field [password]="true" fieldId="reset-confirm" label="Confirm password" [control]="passwords.controls.confirmation" [required]="true"
               [messages]="{ mismatch: 'Enter the same password again.' }">
               <input type="password" autocomplete="new-password" formControlName="confirmation" required>
             </app-field>
@@ -53,6 +54,7 @@ import { validateForm } from '../ui/form-feedback';
       @if (error()) { <p role="alert" class="error feedback">{{ error() }}
         @if (resetting) { <a routerLink="/forgot-password">Request a new link</a> }
       </p> }
+      <a class="secondary-link" routerLink="/login">Back to sign in</a>
     </main>
   `,
 })

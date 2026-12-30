@@ -1,5 +1,5 @@
 <main>
-  <a routerLink="/" fragment="catalogue">Browse catalogue</a>
+  <app-brand-lockup />
   <h1>Create a customer account</h1>
 
   @let submission = state();
@@ -14,7 +14,7 @@
           [messages]="{ email: 'Enter a valid email address of up to 254 characters.' }">
           <input type="text" inputmode="email" autocomplete="email" formControlName="email" autocapitalize="none" spellcheck="false" required>
         </app-field>
-        <app-field fieldId="password" label="Password" [control]="form.controls.password" [required]="true"
+        <app-field [password]="true" fieldId="password" label="Password" [control]="form.controls.password" [required]="true"
           [messages]="{ password: 'Use 15–128 characters.' }" hint="Use 15–128 characters.">
           <input type="password" autocomplete="new-password" formControlName="password" required>
         </app-field>
