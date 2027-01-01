@@ -13,7 +13,7 @@ export const authInterceptor: HttpInterceptorFn = (request, next) => {
     return next(request);
   }
   const protectedRead = request.method === 'GET' &&
-    ([CUSTOMER_PROFILE_URL, '/api/admin/accounts', '/api/admin/products', '/api/admin/customers',
+    ([CUSTOMER_PROFILE_URL, '/api/admin/dashboard', '/api/admin/accounts', '/api/admin/products', '/api/admin/customers',
       '/api/customer/cart', '/api/customer/checkout', '/api/admin/serviceable-pins',
       '/api/customer/profile', '/api/customer/addresses'].includes(url.pathname) ||
       /^\/api\/admin\/customers\/\d+$/.test(url.pathname) ||

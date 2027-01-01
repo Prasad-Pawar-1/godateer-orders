@@ -1,11 +1,15 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { routes } from '../app.routes';
 import { AuthService } from '../auth/auth.service';
 import { SiteNavigation } from './site-navigation';
 import { StaffNavigation } from './staff-navigation';
+
+@Component({ template: '' })
+class NavigationDestination {}
 
 describe('Responsive navigation', () => {
   beforeEach(() => {
@@ -62,5 +66,34 @@ describe('Responsive navigation', () => {
     expect(page.querySelector('a[href="/admin/orders"]')).not.toBeNull();
     expect(!!page.querySelector('a[href="/admin/accounts"]')).toBe(role === 'SUPER_ADMIN');
     http.expectNone('/api/customer/cart');
+  });
+
+  it('keeps Staff dashboard visible and active on staff routes and closes the menu on selection', async () => {
+    const auth = TestBed.inject(AuthService);
+    const http = TestBed.inject(HttpTestingController);
+    auth.login({ email: 'staff@example.test', password: 'fixture' }).subscribe();
+    http.expectOne('/api/auth/csrf').flush(null);
+    http.expectOne('/api/auth/login').flush({ accessToken: 'fixture-token', accountId: '1' });
+    auth.getProfile().subscribe();
+    http.expectOne('/api/auth/me').flush({ id: 1, name: 'Staff', role: 'ADMIN' });
+    const router = TestBed.inject(Router);
+    router.resetConfig([
+      { path: 'admin', component: NavigationDestination },
+      { path: 'admin/orders/12', component: NavigationDestination },
+    ]);
+    const fixture = TestBed.createComponent(SiteNavigation);
+    fixture.detectChanges();
+    await router.navigateByUrl('/admin/orders/12');
+    fixture.detectChanges();
+    const page: HTMLElement = fixture.nativeElement;
+    const link = page.querySelector<HTMLAnchorElement>('a[href="/admin"]')!;
+    expect(link.getAttribute('aria-current')).toBe('location');
+    const toggle = page.querySelector<HTMLButtonElement>('.menu-toggle')!;
+    toggle.click();
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    link.click();
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
   });
 });

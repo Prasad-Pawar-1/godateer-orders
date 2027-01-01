@@ -14,28 +14,28 @@ import { BrandImage } from './brand-image';
   template: `
     <header class="site-navigation">
       <div class="site-navigation-inner">
-        <a class="site-brand" routerLink="/" aria-label="Godateer home">
+        <a class="site-brand" routerLink="/" aria-label="Godateer home" (click)="menuOpen.set(false)">
           <img appBrandImage ngSrc="brand/godateer-emblem.webp" width="128" height="104" alt="" priority>
           <span>Godateer <small lang="mr">गोदातीर</small></span>
         </a>
         @if (auth.sessionState() === 'initializing') {
           <span class="session-progress" role="status">Restoring your session…</span>
         } @else if (auth.customerSignedIn()) {
-          <app-cart-link class="navigation-cart" [checkout]="checkout()" />
+          <app-cart-link class="navigation-cart" [checkout]="checkout()" (click)="closeOnLink($event)" />
         }
         <button #menuButton class="menu-toggle secondary" type="button" aria-controls="main-navigation"
           [attr.aria-expanded]="menuOpen()" (click)="menuOpen.update(open => !open)">{{ menuOpen() ? 'Close menu' : 'Menu' }}</button>
         <nav id="main-navigation" aria-label="Main navigation" [class.menu-open]="menuOpen()"
-          (keydown.escape)="closeMenu()">
+          (keydown.escape)="closeMenu()" (click)="closeOnLink($event)">
           <a routerLink="/" fragment="catalogue" routerLinkActive="nav-active"
-            [routerLinkActiveOptions]="{ exact: true }" ariaCurrentWhenActive="page" (click)="menuOpen.set(false)">Catalogue</a>
+            [routerLinkActiveOptions]="{ exact: true }" ariaCurrentWhenActive="page">Catalogue</a>
           @if (auth.sessionState() !== 'initializing') {
             @if (auth.signedIn()) {
               <a routerLink="/account" routerLinkActive="nav-active" ariaCurrentWhenActive="page">My account</a>
               @if (auth.customerSignedIn()) {
                 <a routerLink="/orders" routerLinkActive="nav-active" ariaCurrentWhenActive="page">My orders</a>
-              } @else if (auth.accountRole() && !staffWorkspace()) {
-                <a routerLink="/admin" routerLinkActive="nav-active" ariaCurrentWhenActive="page">Staff dashboard</a>
+              } @else if (auth.accountRole()) {
+                <a routerLink="/admin" routerLinkActive="nav-active" ariaCurrentWhenActive="location">Staff dashboard</a>
               }
               <button type="button" class="secondary" [disabled]="pending()" (click)="signOut()">
                 {{ pending() ? 'Signing out…' : 'Sign out' }}
@@ -54,7 +54,6 @@ import { BrandImage } from './brand-image';
 })
 export class SiteNavigation {
   readonly checkout = input(false);
-  readonly staffWorkspace = input(false);
   protected readonly auth = inject(AuthService);
   private readonly router = inject(Router);
   private readonly destroy = inject(DestroyRef);
@@ -74,6 +73,10 @@ export class SiteNavigation {
     if (!this.menuOpen()) return;
     this.menuOpen.set(false);
     this.menuButton().nativeElement.focus();
+  }
+
+  protected closeOnLink(event: MouseEvent): void {
+    if (event.target instanceof Element && event.target.closest('a')) this.menuOpen.set(false);
   }
 
   protected signOut(): void {

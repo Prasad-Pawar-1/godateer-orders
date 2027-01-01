@@ -58,4 +58,7 @@
     <changeSet id="add-orders" author="godateer">
         <sqlFile path="db/changelog/add-orders.sql"/>
     </changeSet>
+    <changeSet id="add-delivery-failure" author="godateer">
+        <sqlFile path="db/changelog/add-delivery-failure.sql"/>
+    </changeSet>
 </databaseChangeLog>

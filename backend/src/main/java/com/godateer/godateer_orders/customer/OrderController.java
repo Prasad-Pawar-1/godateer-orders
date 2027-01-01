@@ -1,6 +1,7 @@
 package com.godateer.godateer_orders.customer;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ProblemDetail;
@@ -8,6 +9,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.JsonNode;
 
 @RestController
 class OrderController {
@@ -35,7 +37,7 @@ class OrderController {
     @PatchMapping("/api/customer/orders/{id}/cancel")
     ResponseEntity<OrderService.Detail> cancel(@AuthenticationPrincipal AuthenticatedAccount actor, @PathVariable long id,
             @RequestBody Cancellation body) {
-        return response(orders.transition(id, actor, false, new Transition("PLACED", "CANCELLED", body.reason(), false)));
+        return response(orders.transition(id, actor, false, new Transition("PLACED", "CANCELLED", body.reason(), false, null)));
     }
 
     @GetMapping("/api/admin/orders")
@@ -66,5 +68,8 @@ class OrderController {
 
     record Placement(long addressId, String revision) {}
     record Cancellation(String reason) {}
-    record Transition(String expectedStatus, String status, String reason, Boolean cashCollected) {}
+    record Transition(String expectedStatus, String status, String reason, Boolean cashCollected,
+            List<ReturnInput> returns) {}
+    record ReturnInput(String sku, JsonNode sellable, JsonNode unsellable) {}
+    record ReturnItem(String sku, Integer sellable, Integer unsellable) {}
 }

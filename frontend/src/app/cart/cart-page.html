@@ -49,27 +49,33 @@
                 @if (!item.serviceable) { <p class="error" role="status">Delivery is unavailable for this PIN code.</p> }
               }
             }
-            <a routerLink="/account" [queryParams]="{ fromCheckout: 'true' }">Add or edit delivery addresses</a>
+            <a class="secondary-link" routerLink="/account" [queryParams]="{ fromCheckout: 'true' }">Add or edit delivery addresses</a>
           </section>
           <section class="account-section">
             <h2 id="checkout-total" tabindex="-1">Order summary</h2>
             @for (item of order.cart.items; track item.productId) {
-              <p><strong>{{ item.name }}</strong> · {{ item.packWeightGrams }} g · {{ item.quantity }} packets
-                · {{ item.subtotalPaise / 100 | currency:'INR' }}</p>
+              <div class="checkout-line">
+                <div><strong>{{ item.name }}</strong><br><small>{{ item.packWeightGrams }} g · {{ item.quantity }} packets</small></div>
+                <span>{{ item.subtotalPaise / 100 | currency:'INR' }}</span>
+              </div>
               @if (hasIssue(item)) {
                 <ng-container *ngTemplateOutlet="itemIssues; context: { $implicit: item }" />
                 <a routerLink="/cart" [fragment]="'cart-item-' + item.productId">Resolve {{ item.name }} in your cart</a>
               }
             }
-            <p>Subtotal {{ order.cart.totalPaise / 100 | currency:'INR' }}</p>
-            <p>Delivery {{ order.deliveryPaise / 100 | currency:'INR' }}</p>
-            <p class="order-total"><strong>Total {{ order.totalPaise / 100 | currency:'INR' }}</strong></p>
+            <dl class="checkout-totals">
+              <div><dt>Subtotal</dt><dd>{{ order.cart.totalPaise / 100 | currency:'INR' }}</dd></div>
+              <div><dt>Delivery</dt><dd>{{ order.deliveryPaise / 100 | currency:'INR' }}</dd></div>
+              <div class="order-total"><dt>Total</dt><dd>{{ order.totalPaise / 100 | currency:'INR' }}</dd></div>
+            </dl>
             <p role="status">{{ canPlace(order) ? 'Your cart and delivery address pass validation.' :
               'Checkout is not ready. Review cart availability and select a serviceable address.' }}</p>
             @if (!order.selectedAddressId) { <p>Choose a saved address with an available PIN code to continue.</p> }
             @if (order.ready && !order.revision) { <p role="alert">Checkout could not get an order-ready review. Recheck availability. If this continues, ask support to check the server version.</p> }
-            <button type="button" class="secondary" [disabled]="pending()" (click)="recheck()">Recheck availability</button>
-            <button type="button" [disabled]="!canPlace(order)" (click)="place(order)">Place order</button>
+            <div class="account-actions checkout-actions">
+              <button type="button" class="secondary" [disabled]="pending()" (click)="recheck()">Recheck availability</button>
+              <button type="button" [disabled]="!canPlace(order)" (click)="place(order)">Place order</button>
+            </div>
           </section>
         </div>
       }

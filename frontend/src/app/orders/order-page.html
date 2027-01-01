@@ -28,7 +28,7 @@
           <h2><a [routerLink]="[base, row.id]">{{ row.orderNumber }}</a></h2>
           <p>{{ row.createdAt | date:'medium' }} · {{ row.totalPaise / 100 | currency:'INR' }}</p>
           <p><span class="order-status" [attr.data-status]="row.status">{{ label(row.status) }}</span>
-            · Cash on delivery · {{ label(row.paymentStatus) }}</p>
+            · Cash on delivery · {{ row.status === 'DELIVERY_FAILED' ? 'No cash collected' : label(row.paymentStatus) }}</p>
           @if (staff) { <p>{{ row.customerName }}</p> }
         </article>
       } @empty { <p class="empty-state">No orders found.</p> }
@@ -46,7 +46,8 @@
     <section class="account-section">
       <h2>{{ order.summary.orderNumber }} <small class="order-status" [attr.data-status]="order.summary.status">{{ label(order.summary.status) }}</small></h2>
       @if (order.summary.status === 'PLACED') { <p>Order received. Awaiting staff confirmation.</p> }
-      <p>{{ order.summary.createdAt | date:'medium' }} · Cash on delivery · {{ label(order.summary.paymentStatus) }}</p>
+      <p>{{ order.summary.createdAt | date:'medium' }} · Cash on delivery ·
+        {{ order.summary.status === 'DELIVERY_FAILED' ? 'No cash collected' : label(order.summary.paymentStatus) }}</p>
       @if (staff) { <p>Customer: {{ order.summary.customerName }}</p> }
       <h3>Purchased packets</h3>
       <ul>
@@ -69,22 +70,56 @@
         @for (event of order.history; track $index) {
           <li><strong>{{ label(event.newStatus) }}</strong> · {{ event.createdAt | date:'medium' }}
             @if (event.reason) { <p>{{ event.reason }}</p> }
+            @if (staff && event.actorId) { <small>Recorded by account {{ event.actorId }}</small> }
           </li>
         }
       </ol>
+      @if (staff && order.returns?.length) {
+        <h3>Failed delivery reconciliation</h3>
+        <ul>
+          @for (item of order.returns; track item.sku) {
+            <li>{{ item.sku }} · {{ item.sellable }} restocked · {{ item.unsellable }} not restocked</li>
+          }
+        </ul>
+      }
       <div class="account-actions">
         @if (next(order.summary.status); as action) { <button (click)="open(action)">Mark {{ label(action) }}</button> }
+        @if (staff && order.summary.status === 'OUT_FOR_DELIVERY') {
+          <button type="button" class="secondary" (click)="open('DELIVERY_FAILED', order.items)">Record failed delivery</button>
+        }
         @if (canCancel(order.summary.status)) { <button class="secondary" (click)="open('CANCELLED')">Cancel order</button> }
       </div>
     </section>
     <dialog [appModal]="!!target()" [modalBusy]="pending()" (dismissed)="target.set('')" aria-labelledby="order-action">
       <h2 id="order-action">Confirm {{ target() ? label(target()) : 'change' }}</h2>
       <form class="account-fields" [formGroup]="form" (ngSubmit)="submit($event, order)" novalidate>
-        @if (target() === 'CANCELLED') {
-          <app-field fieldId="cancel-reason" label="Cancellation reason" [required]="true" [control]="form.controls.reason"
+        @if (target() === 'CANCELLED' || target() === 'DELIVERY_FAILED') {
+          <app-field fieldId="cancel-reason" [label]="target() === 'CANCELLED' ? 'Cancellation reason' : 'Failure reason'"
+            [required]="true" [control]="form.controls.reason"
             [messages]="{ maxlength: 'Use at most 500 characters.', pattern: 'Enter a reason.' }">
             <textarea formControlName="reason" maxlength="500" rows="3" required autofocus></textarea>
           </app-field>
+        }
+        @if (target() === 'DELIVERY_FAILED') {
+          <p>Only packets confirmed sellable return to stock. Record damaged, missing or otherwise unsellable packets separately.</p>
+          <div formArrayName="returns" class="account-fields">
+            @for (row of returns.controls; track row; let index = $index) {
+              @let item = order.items[index];
+              <fieldset [formGroupName]="index" class="account-fields return-packets">
+                <legend>{{ item.name }} · {{ item.sku }} · {{ item.quantity }} ordered</legend>
+                <app-field [fieldId]="'return-sellable-' + index" label="Sellable packets" [control]="row.controls.sellable"
+                  [required]="true" [messages]="{ min: 'Enter zero or more.', max: 'Cannot exceed ordered quantity.', pattern: 'Enter a whole number.' }">
+                  <input type="number" min="0" [max]="item.quantity" step="1" formControlName="sellable"
+                    (input)="row.controls.unsellable.updateValueAndValidity()" required>
+                </app-field>
+                <app-field [fieldId]="'return-unsellable-' + index" label="Unsellable packets" [control]="row.controls.unsellable"
+                  [required]="true" [messages]="{ min: 'Enter zero or more.', max: 'Cannot exceed ordered quantity.',
+                    pattern: 'Enter a whole number.', packetTotal: 'Sellable and unsellable counts must add up to the ordered quantity.' }">
+                  <input type="number" min="0" [max]="item.quantity" step="1" formControlName="unsellable" required>
+                </app-field>
+              </fieldset>
+            }
+          </div>
         }
         @if (target() === 'DELIVERED') {
           <app-field fieldId="cash-collected" label="Cash collected in full" [required]="true" [control]="form.controls.cashCollected">
@@ -95,7 +130,7 @@
         <div class="account-actions">
           <button type="submit" [disabled]="pending()">
             {{ pending() ? 'Saving…' : target() === 'DELIVERED' ? 'Confirm cash collection' :
-              target() === 'CANCELLED' ? 'Confirm cancellation' : 'Update order status' }}
+              target() === 'CANCELLED' ? 'Confirm cancellation' : target() === 'DELIVERY_FAILED' ? 'Confirm failed delivery' : 'Update order status' }}
           </button>
           <button type="button" class="secondary" [disabled]="pending()" (click)="target.set('')">Back</button>
         </div>

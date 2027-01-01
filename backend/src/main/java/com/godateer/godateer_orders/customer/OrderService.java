@@ -2,6 +2,8 @@ package com.godateer.godateer_orders.customer;
 
 import java.time.OffsetDateTime;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.UUID;
 
@@ -78,12 +80,13 @@ class OrderService {
         var order = detail(id, actor.id(), false);
         BusinessEvents.committed("order_placed", "order", id);
         notifications.afterCommit(id, order.summary().orderNumber(), "PLACED", account.email());
+        notifications.staffAfterCommit(id, order);
         return order;
     }
 
     Page list(long actor, boolean staff, String query, String status, LocalDate from, LocalDate to, int page, String direction) {
         if (page < 0 || query.length() > 254 || !List.of("asc", "desc").contains(direction)
-                || (!status.isEmpty() && !List.of("PLACED","CONFIRMED","PREPARING","OUT_FOR_DELIVERY","DELIVERED","CANCELLED").contains(status))
+                || (!status.isEmpty() && !List.of("PLACED","CONFIRMED","PREPARING","OUT_FOR_DELIVERY","DELIVERED","CANCELLED","DELIVERY_FAILED").contains(status))
                 || (from != null && to != null && from.isAfter(to))) throw bad("Check order filters.");
         String filter = """
                 FROM public.orders WHERE (:staff OR customer_id = :actor)
@@ -110,12 +113,19 @@ class OrderService {
                 FROM public.order_items WHERE order_id = :id ORDER BY product_id
                 """).param("id", id).query(Item.class).list();
         var history = jdbc.sql("""
-                SELECT previous_status, new_status, reason, created_at FROM public.order_status_history
+                SELECT previous_status, new_status,
+                    CASE WHEN :staff OR new_status <> 'DELIVERY_FAILED' THEN reason END AS reason,
+                    CASE WHEN :staff THEN actor_id END AS actor_id, created_at FROM public.order_status_history
                 WHERE order_id = :id ORDER BY id
-                """).param("id", id).query(StatusEvent.class).list();
+                """).param("id", id).param("staff", staff).query(StatusEvent.class).list();
         var address = jdbc.sql("SELECT address_snapshot::text FROM public.orders WHERE id = :id")
                 .param("id", id).query(String.class).single();
-        return new Detail(summary, items, JSON.readTree(address), history);
+        var returns = staff && "DELIVERY_FAILED".equals(summary.status()) ? jdbc.sql("""
+                SELECT i.sku, r.sellable, r.unsellable FROM public.failed_delivery_items r
+                JOIN public.order_items i USING (order_id, product_id)
+                WHERE r.order_id = :order ORDER BY r.product_id
+                """).param("order", id).query(OrderController.ReturnItem.class).list() : List.<OrderController.ReturnItem>of();
+        return new Detail(summary, items, JSON.readTree(address), history, returns);
     }
 
     @Transactional
@@ -126,30 +136,87 @@ class OrderService {
                 .orElseThrow(CustomerManagementService::notFound);
         if (!order.status().equals(input.expectedStatus())) throw conflict("Order status changed. Refresh and try again.");
         boolean cancel = "CANCELLED".equals(input.status());
+        boolean failed = "DELIVERY_FAILED".equals(input.status());
         boolean allowed = cancel ? (staff ? List.of("PLACED","CONFIRMED","PREPARING").contains(order.status()) : "PLACED".equals(order.status()))
                 : staff && switch (order.status()) {
                     case "PLACED" -> "CONFIRMED".equals(input.status());
                     case "CONFIRMED" -> "PREPARING".equals(input.status());
                     case "PREPARING" -> "OUT_FOR_DELIVERY".equals(input.status());
-                    case "OUT_FOR_DELIVERY" -> "DELIVERED".equals(input.status());
+                    case "OUT_FOR_DELIVERY" -> "DELIVERED".equals(input.status()) || failed;
                     default -> false;
                 };
         if (!allowed) throw conflict("This order cannot move to that status.");
         boolean delivered = "DELIVERED".equals(input.status());
         if (delivered && !Boolean.TRUE.equals(input.cashCollected())) throw bad("Confirm cash collection before completing delivery.");
-        String reason = cancel ? required(input.reason(), 500, "Cancellation reason") : null;
+        if (failed && Boolean.TRUE.equals(input.cashCollected())) throw bad("Failed delivery cannot record cash collection.");
+        String reason = cancel ? required(input.reason(), 500, "Cancellation reason")
+                : failed ? required(input.reason(), 500, "Failure reason") : null;
         if (cancel) moveStock(id, actor.id(), true);
+        if (failed) reconcileFailedDelivery(id, actor.id(), input.returns());
         jdbc.sql("""
                 UPDATE public.orders SET status = :status, payment_status = :payment, updated_at = clock_timestamp() WHERE id = :id
                 """).param("status", input.status()).param("payment", delivered ? "COLLECTED" : "PENDING").param("id", id).update();
         history(id, actor.id(), order.status(), input.status(), reason);
-        BusinessEvents.committed(cancel ? "order_cancelled" : "order_status_changed", "order", id);
-        if (cancel || delivered) {
+        BusinessEvents.committed(failed ? "order_delivery_failed" : cancel ? "order_cancelled" : "order_status_changed", "order", id);
+        if (cancel || delivered || failed) {
             jdbc.sql("SELECT email FROM public.customer_accounts WHERE id = :id AND email_verified_at IS NOT NULL")
                     .param("id", order.customerId()).query(String.class).optional()
                     .ifPresent(email -> notifications.afterCommit(id, order.orderNumber(), input.status(), email));
         }
         return detail(id, actor.id(), staff);
+    }
+
+    private void reconcileFailedDelivery(long order, long actor, List<OrderController.ReturnInput> returns) {
+        var items = jdbc.sql("""
+                SELECT i.sku, i.quantity FROM public.order_items i JOIN public.products p ON p.id = i.product_id
+                WHERE i.order_id = :order ORDER BY i.product_id FOR UPDATE OF p
+                """).param("order", order).query(ReturnLine.class).list();
+        if (returns == null || returns.size() != items.size()) throw bad("Record packet counts for every ordered SKU.");
+        var bySku = new HashMap<String, OrderController.ReturnInput>();
+        for (var item : returns) {
+            if (item == null || item.sku() == null || bySku.putIfAbsent(item.sku(), item) != null) {
+                throw bad("Record packet counts once for each ordered SKU.");
+            }
+        }
+        var validated = new ArrayList<OrderController.ReturnItem>(items.size());
+        for (var line : items) {
+            var received = bySku.get(line.sku());
+            if (received == null) throw bad("Record packet counts once for each ordered SKU.");
+            int sellable = packetCount(received.sellable());
+            int unsellable = packetCount(received.unsellable());
+            if ((long) sellable + unsellable != line.quantity()) {
+                throw bad("Sellable and unsellable packet counts must add up to the ordered quantity for every SKU.");
+            }
+            validated.add(new OrderController.ReturnItem(line.sku(), sellable, unsellable));
+        }
+        jdbc.sql("""
+                INSERT INTO public.failed_delivery_items (order_id, product_id, sellable, unsellable)
+                SELECT i.order_id, i.product_id, r.sellable, r.unsellable
+                FROM jsonb_to_recordset(CAST(:returns AS jsonb)) AS r(sku text, sellable int, unsellable int)
+                JOIN public.order_items i ON i.order_id = :order AND i.sku = r.sku
+                """).param("order", order).param("returns", JSON.writeValueAsString(validated)).update();
+        var movements = jdbc.sql("""
+                INSERT INTO public.stock_movements(product_id, actor_id, movement_type, quantity_change,
+                    previous_quantity, resulting_quantity, reason)
+                SELECT p.id, :actor, 'ADD', r.sellable, p.stock_quantity,
+                    p.stock_quantity + r.sellable, :reason
+                FROM public.failed_delivery_items r JOIN public.products p ON p.id = r.product_id
+                WHERE r.order_id = :order AND r.sellable > 0
+                RETURNING id, product_id
+                """).param("actor", actor).param("order", order).param("reason", "Sellable returns from failed order " + order)
+                .query(Movement.class).list();
+        jdbc.sql("""
+                UPDATE public.products p SET stock_quantity = p.stock_quantity + r.sellable, updated_at = clock_timestamp()
+                FROM public.failed_delivery_items r WHERE r.order_id = :order AND r.sellable > 0 AND p.id = r.product_id
+                """).param("order", order).update();
+        movements.forEach(movement -> BusinessEvents.inventoryAdjusted(movement.productId(), movement.id()));
+    }
+
+    private int packetCount(JsonNode value) {
+        if (value == null || !value.isIntegralNumber() || !value.canConvertToInt() || value.intValue() < 0) {
+            throw bad("Enter nonnegative whole packet counts.");
+        }
+        return value.intValue();
     }
 
     private void moveStock(long order, long actor, boolean restore) {
@@ -186,10 +253,12 @@ class OrderService {
     record Replay(long id, long addressId, String checkoutRevision) {}
     record Locked(String status, long customerId, String orderNumber) {}
     record Movement(long id, long productId) {}
+    record ReturnLine(String sku, int quantity) {}
     record Summary(long id, String orderNumber, String status, String paymentMethod, String paymentStatus,
             long subtotalPaise, long deliveryPaise, long totalPaise, OffsetDateTime createdAt, String customerName) {}
     record Item(String sku, String name, int packWeightGrams, int quantity, long unitPricePaise, long subtotalPaise) {}
-    record StatusEvent(String previousStatus, String newStatus, String reason, OffsetDateTime createdAt) {}
-    record Detail(Summary summary, List<Item> items, JsonNode address, List<StatusEvent> history) {}
+    record StatusEvent(String previousStatus, String newStatus, String reason, Long actorId, OffsetDateTime createdAt) {}
+    record Detail(Summary summary, List<Item> items, JsonNode address, List<StatusEvent> history,
+            List<OrderController.ReturnItem> returns) {}
     record Page(List<Summary> items, boolean hasNext) {}
 }

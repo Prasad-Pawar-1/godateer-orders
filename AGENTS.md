@@ -52,6 +52,8 @@ Use a monorepo with independently buildable applications.
 - Identify affected items or fields in errors and give users a direct action to resolve them. Keep action eligibility consistent across related screens, including while validation or submission is pending.
 - Reuse shared design tokens, navigation and form components. Verify representative mobile, tablet and desktop layouts, keyboard access, visible focus, contrast and reduced-motion behavior. Target WCAG 2.2 AA and state the scope and limits of accessibility verification.
 - Review information architecture and visual hierarchy across each affected workflow. Remove navigation or actions that duplicate a primary path without adding context. Keep responsive layouts and action placement consistent, and visually inspect complete pages at representative widths for significant UI changes.
+- Keep role-authorized global navigation visible across routes and indicate the active section separately from permissions. Close mobile disclosures on link selection and Escape, and return focus to the toggle on Escape.
+- Reuse panel spacing, borders and action groups across customer and staff pages. Align and stretch comparable cards within each grid row, let independent sections size to their content, and align monetary labels and values in checkout and order summaries.
 
 ## Backend Standards
 
