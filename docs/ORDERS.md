@@ -20,6 +20,8 @@ Checkout keeps the request key and submitted revision in same-tab browser storag
 
 ## Manual checks
 
+See [Business operations](BUSINESS_OPERATIONS.md) for Staff overview, staff order email configuration, and failed-delivery reconciliation after dispatch.
+
 Restart Spring Boot from the same feature branch as the Angular app. An older server can return a cart-ready checkout without the order revision needed for submission.
 
 1. With a disposable database, enable a PIN and stock an active SKU. Sign in as a customer and place a COD order. Check the confirmation page, zero delivery charge, empty cart, stock deduction and placement email in Mailpit.

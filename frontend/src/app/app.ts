@@ -13,7 +13,7 @@ import { BrandImage } from './ui/brand-image';
   imports: [NgOptimizedImage, RouterOutlet, SiteNavigation, StaffNavigation, BrandImage],
   template: `
     <a class="skip-link" href="#route-content">Skip to content</a>
-    <app-site-navigation [checkout]="checkout()" [staffWorkspace]="staff()" />
+    <app-site-navigation [checkout]="checkout()" />
     <div class="route-content" id="route-content" tabindex="-1" [class.staff-layout]="staff()">
       @if (staff()) { <app-staff-navigation /> }
       <div class="route-view"><router-outlet /></div>

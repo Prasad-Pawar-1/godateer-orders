@@ -3,9 +3,18 @@
 dialog { max-inline-size: min(32rem, calc(100vw - 2rem)); }
 .checkout-grid { display: grid; gap: var(--grid-gap); }
 .checkout-grid > .account-section { min-inline-size: 0; margin: 0; }
+.checkout-line, .checkout-totals > div {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  align-items: baseline; gap: .4rem .85rem; padding-block: .4rem;
+}
+.checkout-line { border-block-end: 1px solid var(--line); }
+.checkout-line span, .checkout-totals dd { margin: 0; text-align: end; font-variant-numeric: tabular-nums; }
+.checkout-totals { margin-block: .75rem; }
+.checkout-totals .order-total { border-block-start: 1px solid var(--line); font-weight: 700; }
+.checkout-actions { gap: .75rem; justify-content: flex-end; }
 .order-total { font-size: clamp(1.3rem, 4vw, 1.85rem); }
 .pending-order { border-inline-start: .3rem solid var(--earth); }
 .cart-summary .account-actions { align-items: center; }
 @media (min-width: 54rem) {
-  .checkout-grid { grid-template-columns: 1fr 1fr; align-items: start; }
+  .checkout-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 }

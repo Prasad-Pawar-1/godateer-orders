@@ -13,8 +13,10 @@ export interface OrderDetail {
   summary: OrderSummary;
   items: { sku: string; name: string; packWeightGrams: number; quantity: number; unitPricePaise: number; subtotalPaise: number }[];
   address: SavedAddress;
-  history: { previousStatus: string | null; newStatus: string; reason: string | null; createdAt: string }[];
+  history: { previousStatus: string | null; newStatus: string; reason: string | null; actorId?: number; createdAt: string }[];
+  returns?: ReturnCount[];
 }
+export interface ReturnCount { sku: string; sellable: number; unsellable: number; }
 export interface OrderAttempt { key: string; addressId: number; revision: string; }
 interface OrderPage { items: OrderSummary[]; hasNext: boolean; }
 
@@ -54,7 +56,8 @@ export class OrderApi {
 
   detail(staff: boolean, id: number) { return this.http.get<OrderDetail>(this.url(staff) + '/' + id); }
 
-  transition(staff: boolean, id: number, body: { status: string; expectedStatus: string; reason: string; cashCollected: boolean }) {
+  transition(staff: boolean, id: number, body: { status: string; expectedStatus: string; reason: string;
+      cashCollected: boolean; returns?: ReturnCount[] }) {
     return this.write(() => this.http.patch<OrderDetail>(
       this.url(staff) + '/' + id + (staff ? '/status' : '/cancel'), staff ? body : { reason: body.reason },
     ));

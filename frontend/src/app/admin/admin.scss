@@ -17,7 +17,7 @@
 
 .panel {
   margin-block: .85rem;
-  padding: clamp(.85rem, 2vw, 1.25rem);
+  padding: var(--panel-padding);
   border: 1px solid var(--line);
   border-radius: var(--panel-radius);
   background: var(--surface);

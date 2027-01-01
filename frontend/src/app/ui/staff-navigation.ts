@@ -13,7 +13,8 @@ import { BrandImage } from './brand-image';
   template: `
     <button #toggle class="staff-menu-toggle secondary" type="button" aria-controls="staff-navigation"
       [attr.aria-expanded]="expanded()" (click)="expanded.update(open => !open)">Staff menu</button>
-    <nav id="staff-navigation" aria-label="Staff navigation" [class.menu-open]="expanded()" (keydown.escape)="close()">
+    <nav id="staff-navigation" aria-label="Staff navigation" [class.menu-open]="expanded()" (keydown.escape)="close()"
+      (click)="closeOnLink($event)">
       <div class="staff-brand">
         <img appBrandImage ngSrc="brand/godateer-emblem.webp" width="128" height="104" alt="">
         <span>Staff workspace</span>
@@ -44,5 +45,9 @@ export class StaffNavigation {
     if (!this.expanded()) return;
     this.expanded.set(false);
     this.toggle().nativeElement.focus();
+  }
+
+  protected closeOnLink(event: MouseEvent): void {
+    if (event.target instanceof Element && event.target.closest('a')) this.expanded.set(false);
   }
 }

@@ -385,6 +385,7 @@ class GodateerOrdersApplicationTests {
 	static class RecordingOrderMail extends org.springframework.mail.javamail.JavaMailSenderImpl {
 		private final JdbcClient jdbc;
 		private final BlockingQueue<String> committed = new LinkedBlockingQueue<>();
+		private final BlockingQueue<String> staffCommitted = new LinkedBlockingQueue<>();
 
 		RecordingOrderMail(JdbcClient jdbc) { this.jdbc = jdbc; }
 
@@ -395,10 +396,25 @@ class GodateerOrdersApplicationTests {
 
 		@Override
 		public void send(org.springframework.mail.SimpleMailMessage... messages) {
+			if ("true".equals(System.getenv("ORDER_TEST_USE_LOCAL_MAILPIT"))) {
+				var mailpit = new org.springframework.mail.javamail.JavaMailSenderImpl();
+				mailpit.setHost("127.0.0.1");
+				mailpit.setPort(1025);
+				mailpit.getJavaMailProperties().put("mail.smtp.timeout", "3000");
+				mailpit.getJavaMailProperties().put("mail.smtp.connectiontimeout", "3000");
+				mailpit.send(messages);
+			}
 			for (var message : messages) {
-				String number = message.getSubject().substring("Godateer Orders · ".length());
+				boolean staffNotice = message.getSubject().startsWith("New COD order · ");
+				String number = message.getSubject().substring((staffNotice ? "New COD order · " : "Godateer Orders · ").length());
 				String status = jdbc.sql("SELECT status FROM public.orders WHERE order_number = :number")
 						.param("number", number).query(String.class).single();
+				if (staffNotice) {
+					assertThat(message.getTo()).hasSize(1);
+					assertThat(message.getBcc()).isNull();
+					staffCommitted.add(status + " " + message.getText());
+					continue;
+				}
 				committed.add(status);
 				if ("DELIVERED".equals(status)) throw new IllegalStateException("Simulated order SMTP failure");
 			}
@@ -691,6 +707,9 @@ class GodateerOrdersApplicationTests {
 	@DynamicPropertySource
 	static void database(DynamicPropertyRegistry properties) {
 		properties.add("app.auth.mail-from", () -> "orders@example.test");
+		if (!"true".equals(System.getenv("ORDER_TEST_USE_LOCAL_MAILPIT"))) {
+			properties.add("app.orders.staff-recipients", () -> "staff-orders@example.test");
+		}
 		byte[] signingKey = new byte[32];
 		new SecureRandom().nextBytes(signingKey);
 		String encodedKey = Base64.getEncoder().encodeToString(signingKey);
@@ -1135,6 +1154,121 @@ class GodateerOrdersApplicationTests {
 			jdbc.sql("DELETE FROM public.serviceable_pins WHERE pin_code = '422009'").update();
 			deleteTestProduct(product);
 		}
+	}
+
+	@Test
+	void administratorDashboardCountsRevenueAndRepeatCustomersFromDeliveredOrdersOnly() throws Exception {
+		String email = newEmail();
+		long admin = verifiedAccount(email);
+		jdbc.sql("UPDATE public.customer_accounts SET role = 'ADMIN' WHERE id = :id").param("id", admin).update();
+		String token = accessToken(login(email, PASSWORD).andExpect(status().isOk()).andReturn());
+		var json = new JsonMapper();
+		String dashboard = "/api/admin/dashboard";
+		var baseline = json.readTree(bearerGet(dashboard, token).andExpect(status().isOk()).andReturn()
+				.getResponse().getContentAsString()).get("metrics");
+		long customer = verifiedAccount(newEmail());
+		try {
+			for (String state : List.of("PLACED", "CONFIRMED", "PREPARING", "OUT_FOR_DELIVERY",
+					"DELIVERED", "DELIVERED", "CANCELLED", "DELIVERY_FAILED")) {
+				jdbc.sql("""
+						INSERT INTO public.orders (order_number, customer_id, request_key, checkout_revision,
+						    address_id, address_snapshot, customer_name, customer_email, status, payment_status, subtotal_paise, total_paise)
+						VALUES (concat('GO-', nextval('public.order_numbers')), :customer, :key, 'fixture', 1, '{}',
+						    'Test customer', 'customer@example.test', :state, :payment, 9000, 9000)
+						""").param("customer", customer).param("key", UUID.randomUUID()).param("state", state)
+						.param("payment", state.equals("DELIVERED") ? "COLLECTED" : "PENDING").update();
+			}
+			bearerGet(dashboard, token).andExpect(status().isOk())
+					.andExpect(jsonPath("$.metrics.registeredCustomers").value(baseline.get("registeredCustomers").asLong() + 1))
+					.andExpect(jsonPath("$.metrics.totalOrders").value(baseline.get("totalOrders").asLong() + 8))
+					.andExpect(jsonPath("$.metrics.awaitingConfirmation").value(baseline.get("awaitingConfirmation").asLong() + 1))
+					.andExpect(jsonPath("$.metrics.activeOrders").value(baseline.get("activeOrders").asLong() + 3))
+					.andExpect(jsonPath("$.metrics.deliveredOrders").value(baseline.get("deliveredOrders").asLong() + 2))
+					.andExpect(jsonPath("$.metrics.cancelledOrders").value(baseline.get("cancelledOrders").asLong() + 1))
+					.andExpect(jsonPath("$.metrics.failedOrders").value(baseline.get("failedOrders").asLong() + 1))
+					.andExpect(jsonPath("$.metrics.revenuePaise").value(baseline.get("revenuePaise").asLong() + 18000))
+					.andExpect(jsonPath("$.metrics.repeatCustomers").value(baseline.get("repeatCustomers").asLong() + 1))
+					.andExpect(jsonPath("$.metrics.completedCustomers").value(baseline.get("completedCustomers").asLong() + 1))
+					.andExpect(jsonPath("$.recentOrders.length()").value(5));
+		} finally {
+			jdbc.sql("DELETE FROM public.orders WHERE customer_id = :id").param("id", customer).update();
+		}
+	}
+
+	@Test
+	void failedDeliveryRestocksOnlySellablePacketsOnceAndUpdatesStaffDashboard() throws Exception {
+		var staff = signInAsOwner();
+		var json = new JsonMapper();
+		var dashboard = "/api/admin/dashboard";
+		mvc.perform(get(dashboard)).andExpect(status().isUnauthorized());
+		var baseline = json.readTree(bearerGet(dashboard, staff.token()).andExpect(status().isOk())
+				.andReturn().getResponse().getContentAsString()).get("metrics");
+		long product = createdProduct(staff.authorization());
+		jdbc.sql("UPDATE public.products SET active = true, stock_quantity = 5 WHERE id = :id").param("id", product).update();
+		String sku = jdbc.sql("SELECT sku FROM public.products WHERE id = :id").param("id", product).query(String.class).single();
+		staffPost("/api/admin/serviceable-pins", staff.authorization(), "{\"pinCode\":\"422009\"}").andExpect(status().isCreated());
+		var buyer = orderBuyer(product);
+		bearerGet(dashboard, buyer.token()).andExpect(status().isForbidden());
+		staffPost("/api/customer/cart/items/" + product, "Bearer " + buyer.token(), "{\"quantity\":1}").andExpect(status().isOk());
+		String revision = json.readTree(bearerGet("/api/customer/checkout", buyer.token()).andReturn()
+				.getResponse().getContentAsString()).get("revision").asString();
+		orderMail.staffCommitted.clear();
+		long id = json.readTree(placeOrder(buyer, revision).andExpect(status().isOk()).andReturn()
+				.getResponse().getContentAsString()).get("summary").get("id").asLong();
+		String endpoint = "/api/admin/orders/" + id + "/status";
+		try {
+			assertThat(orderMail.committed.poll(5, TimeUnit.SECONDS)).isEqualTo("PLACED");
+			assertThat(orderMail.staffCommitted.poll(5, TimeUnit.SECONDS)).contains("PLACED", sku + ": 2 packet(s)", "INR 179.00");
+			placeOrder(buyer, revision).andExpect(jsonPath("$.summary.id").value(id));
+			assertThat(orderMail.staffCommitted.poll(250, TimeUnit.MILLISECONDS)).isNull();
+			String failed = "{\"expectedStatus\":\"OUT_FOR_DELIVERY\",\"status\":\"DELIVERY_FAILED\",\"reason\":\"Undeliverable address\","
+					+ "\"returns\":[{\"sku\":\"" + sku + "\",\"sellable\":1,\"unsellable\":1}]}";
+			orderStatus(endpoint, staff.authorization(), failed).andExpect(status().isConflict());
+			var steps = List.of("PLACED", "CONFIRMED", "PREPARING", "OUT_FOR_DELIVERY");
+			for (int i = 1; i < steps.size(); i++) {
+				orderStatus(endpoint, staff.authorization(), "{\"expectedStatus\":\"%s\",\"status\":\"%s\"}"
+						.formatted(steps.get(i - 1), steps.get(i))).andExpect(status().isOk());
+			}
+			orderStatus(endpoint, "Bearer " + buyer.token(), failed).andExpect(status().isForbidden());
+			orderStatus(endpoint, staff.authorization(), failed.replace("\"unsellable\":1", "\"unsellable\":0"))
+					.andExpect(status().isBadRequest());
+			orderStatus(endpoint, staff.authorization(), failed.replace("\"sellable\":1", "\"sellable\":1.5"))
+					.andExpect(status().isBadRequest());
+			assertThat(orderStock(product)).isEqualTo(3);
+			var start = new CountDownLatch(1);
+			try (var workers = Executors.newFixedThreadPool(2)) {
+				var first = workers.submit(() -> { start.await(); return orderStatus(endpoint, staff.authorization(), failed).andReturn().getResponse().getStatus(); });
+				var second = workers.submit(() -> { start.await(); return orderStatus(endpoint, staff.authorization(), failed).andReturn().getResponse().getStatus(); });
+				start.countDown();
+				assertThat(List.of(first.get(15, TimeUnit.SECONDS), second.get(15, TimeUnit.SECONDS)))
+						.containsExactlyInAnyOrder(200, 409);
+			}
+			assertThat(orderStock(product)).isEqualTo(4);
+			assertThat(orderMail.committed.poll(5, TimeUnit.SECONDS)).isEqualTo("DELIVERY_FAILED");
+			assertThat(orderMail.committed.poll(250, TimeUnit.MILLISECONDS)).isNull();
+			bearerGet("/api/admin/orders/" + id, staff.token()).andExpect(jsonPath("$.returns[0].sellable").value(1))
+					.andExpect(jsonPath("$.history[4].actorId").isNumber())
+					.andExpect(jsonPath("$.history[4].reason").value("Undeliverable address"));
+			bearerGet("/api/customer/orders/" + id, buyer.token()).andExpect(jsonPath("$.summary.paymentStatus").value("PENDING"))
+					.andExpect(jsonPath("$.returns.length()").value(0));
+			bearerGet(dashboard, staff.token()).andExpect(jsonPath("$.metrics.failedOrders").value(baseline.get("failedOrders").asLong() + 1))
+					.andExpect(jsonPath("$.metrics.totalOrders").value(baseline.get("totalOrders").asLong() + 1))
+					.andExpect(jsonPath("$.metrics.revenuePaise").value(baseline.get("revenuePaise").asLong()))
+					.andExpect(jsonPath("$.metrics.lowStockSkus").value(baseline.get("lowStockSkus").asLong() + 1))
+					.andExpect(jsonPath("$.recentOrders[0].id").value(id));
+		} finally {
+			for (String table : List.of("failed_delivery_items", "order_status_history", "order_items")) {
+				jdbc.sql("DELETE FROM public." + table + " WHERE order_id = :id").param("id", id).update();
+			}
+			jdbc.sql("DELETE FROM public.orders WHERE id = :id").param("id", id).update();
+			jdbc.sql("DELETE FROM public.serviceable_pins WHERE pin_code = '422009'").update();
+			deleteTestProduct(product);
+		}
+	}
+
+	private ResultActions orderStatus(String endpoint, String authorization, String body) throws Exception {
+		return mvc.perform(withCsrf(patch(endpoint)).header("Authorization", authorization)
+				.contentType(MediaType.APPLICATION_JSON).content(body));
 	}
 
 	private record Buyer(String token, long address, String key, String revision) {}

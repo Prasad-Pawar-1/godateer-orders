@@ -12,6 +12,7 @@
   --error: #a02028;
   --radius: 0.65rem;
   --panel-radius: 1.05rem;
+  --panel-padding: clamp(.85rem, 2vw, 1.35rem);
   --page-width: 84rem;
   --page-gutter: clamp(1rem, 4vw, 3.25rem);
   --page-top: clamp(1.25rem, 3vw, 2.4rem);
@@ -93,10 +94,10 @@ h1 { font-size: clamp(1.85rem, 4vw, 3rem); letter-spacing: -.025em; }
 .section-heading h2 { font-size: clamp(1.2rem, 2vw, 1.5rem); }
 .workspace-intro { max-inline-size: 55ch; color: var(--gray-700); }
 .workspace-section {
-  padding: .95rem clamp(.85rem, 2.5vw, 1.4rem);
+  padding: var(--panel-padding);
   margin-block-end: .75rem;
   border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border-radius: var(--panel-radius);
   background: var(--surface);
   overflow-wrap: anywhere;
 }
@@ -110,6 +111,14 @@ h1 { font-size: clamp(1.85rem, 4vw, 3rem); letter-spacing: -.025em; }
 .account-facts dt { color: var(--gray-700); font-size: .875rem; }
 .account-facts dd { margin: 0; font-weight: 650; }
 .address-entry { padding-block: .9rem; border-block-start: 1px solid var(--line); margin-block-start: .75rem; }
+.address-list:has(.address-entry:nth-child(2)) {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: .75rem;
+}
+.address-list:has(.address-entry:nth-child(2)) .address-entry {
+  display: flex; flex-direction: column; padding: var(--panel-padding);
+  border: 1px solid var(--line); border-radius: var(--radius);
+}
+.address-entry .account-actions { margin-block-start: auto; }
 .address-entry h3 { margin-block: 0 .3rem; }
 .address-entry p { margin-block: 0 .65rem; }
 .status-chip { display: inline-flex; padding: .22rem .55rem; border-radius: 1rem; background: var(--status-surface);
@@ -237,7 +246,7 @@ dialog h2 { margin-block-start: 0; }
 .order-page .pagination { margin-block-start: 1rem; align-items: center; }
 .order-status { display: inline-block; font: 650 0.85rem system-ui, sans-serif; border: 1px solid var(--line);
   border-radius: 2rem; padding: 0.35rem 0.65rem; background: var(--status-surface); text-transform: capitalize; }
-.order-status[data-status="CANCELLED"] { color: var(--error); background: #fbece8; }
+.order-status:is([data-status="CANCELLED"], [data-status="DELIVERY_FAILED"]) { color: var(--error); background: #fbece8; }
 .order-status[data-status="PLACED"] { color: var(--earth); background: #f3ead4; }
 .order-timeline { list-style: none; padding-inline-start: .65rem; }
 .order-timeline li { position: relative; border-inline-start: 2px solid var(--line); padding: 0 0 1.15rem 1rem; }
@@ -248,13 +257,14 @@ dialog h2 { margin-block-start: 0; }
 
 .account-section {
   margin-block: 1rem;
-  padding: 1rem;
+  padding: var(--panel-padding);
   border: 1px solid var(--line);
   border-radius: var(--panel-radius);
   background: var(--surface);
   box-shadow: var(--surface-shadow);
   overflow-wrap: anywhere;
 }
+.account-section > h2:first-child { margin-block-start: 0; }
 
 .account-fields { display: grid; gap: 0.75rem; border: 0; margin: 0; padding: 0; }
 .account-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
